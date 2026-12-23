@@ -79,8 +79,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   function hasAdminAccess(user) {
     if (!user) return false;
-    if ((user.siteadmin & 0xFFFFFFFF) === 0xFFFFFFFF) return true;
-    const settings = loadSettings();
+    var sa = (user.siteadmin || 0) >>> 0;
+    if (sa === 0xFFFFFFFF || (sa & 0x02) !== 0 || (sa & 0x01) !== 0) return true;
+    var settings = loadSettings();
     return settings.allowStandardUsers === true;
   }
 
@@ -458,17 +459,17 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (panel) panel.style.display = 'none';
     var navItem = document.getElementById('chocoTopNavItem');
     if (navItem) {
-      navItem.classList.remove('active', 'mselect', 'selected');
+      navItem.style.background = 'transparent';
       navItem.setAttribute('aria-current', 'false');
     }
   };
 
   obj.chocoOpenTab = function (nodeId) {
-    var hostContainer =
-      document.getElementById('MainSub') ||
-      document.getElementById('container') ||
-      document.getElementById('column_l') ||
-      document.body;
+    var navItem = document.getElementById('chocoTopNavItem');
+    var railEl =
+      document.getElementById('MainLeft') ||
+      document.getElementById('LeftMenu') ||
+      (navItem && navItem.parentElement);
 
     var panel = document.getElementById('chocoMainTabPanel');
     if (!panel) {
@@ -483,12 +484,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       panel.style.background = '#f8fafc';
       panel.style.display = 'flex';
       panel.style.flexDirection = 'column';
-
-      var rect = hostContainer.getBoundingClientRect ? hostContainer.getBoundingClientRect() : null;
-      if (hostContainer !== document.body && rect && rect.left > 40) {
-        panel.style.left = Math.round(rect.left) + 'px';
-        panel.style.top = Math.round(rect.top) + 'px';
-      }
 
       var header = document.createElement('div');
       header.style.display = 'flex';
@@ -542,10 +537,19 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       targetFrame.setAttribute('data-src', query);
     }
 
+    // Anchor panel strictly to the right edge of MeshCentral's narrow left rail
+    if (railEl && railEl.getBoundingClientRect) {
+      var railRect = railEl.getBoundingClientRect();
+      if (railRect.width > 0 && railRect.width < 260) {
+        panel.style.left = Math.round(railRect.right) + 'px';
+      } else {
+        panel.style.left = '0';
+      }
+    }
+
     panel.style.display = 'flex';
-    var navItem = document.getElementById('chocoTopNavItem');
     if (navItem) {
-      navItem.classList.add('active');
+      navItem.style.background = 'rgba(255,255,255,0.16)';
       navItem.setAttribute('aria-current', 'page');
     }
   };
@@ -553,7 +557,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   obj.onWebUIStartupEnd = function () {
     if (document.getElementById('chocoTopNavItem')) return;
 
-    // Locate an existing MeshCentral top-level navigation item to clone its exact theme styles
+    // Find MeshCentral's left icon rail without cloning oversized icon-font styles
     var anchor =
       document.getElementById('LeftMenuMyServer') ||
       document.getElementById('LeftMenuMyEvents') ||
@@ -563,21 +567,93 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     var navHost = anchor ? anchor.parentElement : null;
     if (anchor && navHost) {
-      var item = anchor.cloneNode(false);
-      item.id = 'chocoTopNavItem';
-      item.removeAttribute('onclick');
-      if (item.tagName === 'A') {
-        item.setAttribute('href', '#chocolatey');
-      }
-      item.textContent = 'Chocolatey';
-      item.title = 'Open Chocolatey Software Deploy';
-      item.style.cursor = 'pointer';
-      item.onclick = function (evt) {
+      var btn = document.createElement('button');
+      btn.id = 'chocoTopNavItem';
+      btn.type = 'button';
+      btn.title = 'Chocolatey Software Deploy';
+      btn.setAttribute('aria-label', 'Chocolatey Software Deploy');
+      btn.style.display = 'flex';
+      btn.style.flexDirection = 'column';
+      btn.style.alignItems = 'center';
+      btn.style.justifyContent = 'center';
+      btn.style.width = '100%';
+      btn.style.height = 'auto';
+      btn.style.flex = '0 0 auto';
+      btn.style.margin = '4px 0 0 0';
+      btn.style.padding = '8px 2px';
+      btn.style.gap = '3px';
+      btn.style.background = 'transparent';
+      btn.style.border = '0';
+      btn.style.borderRadius = '4px';
+      btn.style.color = '#e2e8f0';
+      btn.style.cursor = 'pointer';
+      btn.style.boxSizing = 'border-box';
+      btn.style.fontFamily = 'system-ui, -apple-system, sans-serif';
+      btn.style.fontSize = '10px';
+      btn.style.lineHeight = '1.1';
+      btn.style.fontWeight = '500';
+      btn.style.textAlign = 'center';
+      btn.style.overflow = 'hidden';
+
+      var svgNS = 'http://www.w3.org/2000/svg';
+      var icon = document.createElementNS(svgNS, 'svg');
+      icon.setAttribute('width', '22');
+      icon.setAttribute('height', '22');
+      icon.setAttribute('viewBox', '0 0 24 24');
+      icon.setAttribute('fill', 'none');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.style.display = 'block';
+      icon.style.flexShrink = '0';
+
+      var hex = document.createElementNS(svgNS, 'path');
+      hex.setAttribute('d', 'M12 3L20 7.5V16.5L12 21L4 16.5V7.5L12 3Z');
+      hex.setAttribute('stroke', 'currentColor');
+      hex.setAttribute('stroke-width', '1.8');
+      hex.setAttribute('stroke-linejoin', 'round');
+
+      var inner = document.createElementNS(svgNS, 'path');
+      inner.setAttribute('d', 'M4 7.5L12 12L20 7.5M12 12V21');
+      inner.setAttribute('stroke', 'currentColor');
+      inner.setAttribute('stroke-width', '1.8');
+      inner.setAttribute('stroke-linejoin', 'round');
+
+      icon.appendChild(hex);
+      icon.appendChild(inner);
+
+      var label = document.createElement('span');
+      label.textContent = 'Choco';
+      label.style.display = 'block';
+      label.style.maxWidth = '100%';
+      label.style.fontSize = '10px';
+      label.style.lineHeight = '1.1';
+      label.style.whiteSpace = 'nowrap';
+      label.style.overflow = 'hidden';
+      label.style.textOverflow = 'ellipsis';
+
+      btn.appendChild(icon);
+      btn.appendChild(label);
+
+      btn.onmouseenter = function () {
+        if (btn.getAttribute('aria-current') !== 'page') {
+          btn.style.background = 'rgba(255,255,255,0.1)';
+        }
+      };
+      btn.onmouseleave = function () {
+        if (btn.getAttribute('aria-current') !== 'page') {
+          btn.style.background = 'transparent';
+        }
+      };
+      btn.onclick = function (evt) {
         if (evt && evt.preventDefault) evt.preventDefault();
         pluginHandler['choco'].chocoOpenTab();
         return false;
       };
-      navHost.appendChild(item);
+
+      if (anchor.nextSibling) {
+        navHost.insertBefore(btn, anchor.nextSibling);
+      } else {
+        navHost.appendChild(btn);
+      }
 
       // Hide the Chocolatey panel when the user clicks any native MeshCentral nav link
       var siblingLinks = navHost.querySelectorAll('a, div[onclick]');
