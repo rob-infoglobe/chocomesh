@@ -2,6 +2,13 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.2 — 2026-12-22
+
+- Added full support for MeshCentral's **Top Interface** mode by detecting visible navigation bars (`#MainMenuMyServer`, `#MainMenu`, `#TopMenu`, horizontal `go(4)` tabs) and inserting a native-styled **Chocolatey** tab with cube icon.
+- Increased the **Left Bar Interface** SVG cube icon from `26px` to `34px` to match MeshCentral's native sidebar icons.
+- Added top header clearance (`positionPanel()`) when the Chocolatey panel opens so **Back to MeshCentral** is never hidden behind MeshCentral's top-right user profile menu.
+- Expanded **Target MeshCentral Devices** into a larger collapsible **tree view grouped by device group** with tri-state group checkboxes, per-group select-all/online buttons, group/device filtering, and expand/collapse controls.
+
 ## 1.3.1 — 2026-12-22
 
 - Fixed live package search against `community.chocolatey.org` by switching from OData v4 `contains()` (which returned HTTP 400) to OData v2 `Search()` and `Packages()` endpoints.

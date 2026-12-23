@@ -777,14 +777,17 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (panel) panel.style.display = 'none';
     var navItem = document.getElementById('chocoTopNavItem');
     if (navItem) {
-      navItem.style.background = 'transparent';
-      navItem.style.color = '#ffffff';
+      var origBg = navItem.getAttribute('data-choco-orig-bg') || 'transparent';
+      var origColor = navItem.getAttribute('data-choco-orig-color') || '#ffffff';
+      navItem.style.background = origBg;
+      navItem.style.color = origColor;
       navItem.setAttribute('aria-current', 'false');
     }
-    // Restore previous MeshCentral active rail tab only when closing via the Back button;
+    // Restore previous MeshCentral active tab only when closing via the Back button;
     // when clicking another native tab, let MeshCentral own the new selection.
-    if (navItem && navItem.parentElement) {
-      var prev = navItem.parentElement.querySelectorAll('[data-choco-was-selected="1"]');
+    var scope = (navItem && navItem.closest && navItem.closest('#MainLeft, #LeftMenu, #MainMenu, #TopMenu, #masthead, nav, table')) || (navItem && navItem.parentElement);
+    if (scope) {
+      var prev = scope.querySelectorAll('[data-choco-was-selected="1"]');
       for (var i = 0; i < prev.length; i++) {
         if (restorePrevious !== false) {
           prev[i].classList.add('mselect');
@@ -796,17 +799,14 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   obj.chocoOpenTab = function (nodeId) {
     var navItem = document.getElementById('chocoTopNavItem');
-    var railEl =
-      document.getElementById('MainLeft') ||
-      document.getElementById('LeftMenu') ||
-      (navItem && navItem.parentElement);
+    var mode = (navItem && navItem.getAttribute('data-choco-mode')) || 'left';
 
     var panel = document.getElementById('chocoMainTabPanel');
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'chocoMainTabPanel';
       panel.style.position = 'fixed';
-      panel.style.top = '0';
+      panel.style.top = '52px';
       panel.style.right = '0';
       panel.style.bottom = '0';
       panel.style.left = '0';
@@ -814,13 +814,14 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       panel.style.background = '#f8fafc';
       panel.style.display = 'flex';
       panel.style.flexDirection = 'column';
+      panel.style.boxShadow = '0 -1px 0 rgba(15,23,42,0.08)';
 
       var header = document.createElement('div');
       header.style.display = 'flex';
       header.style.alignItems = 'center';
       header.style.justifyContent = 'space-between';
       header.style.height = '44px';
-      header.style.padding = '0 20px';
+      header.style.padding = '0 24px';
       header.style.background = '#0f172a';
       header.style.color = '#ffffff';
       header.style.fontFamily = 'system-ui, -apple-system, sans-serif';
@@ -838,9 +839,11 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       closeBtn.style.color = '#e2e8f0';
       closeBtn.style.border = '1px solid #334155';
       closeBtn.style.borderRadius = '6px';
-      closeBtn.style.padding = '4px 10px';
+      closeBtn.style.padding = '5px 12px';
       closeBtn.style.fontSize = '12px';
+      closeBtn.style.fontWeight = '600';
       closeBtn.style.cursor = 'pointer';
+      closeBtn.style.whiteSpace = 'nowrap';
       closeBtn.onclick = function () {
         pluginHandler['${shortName}'].chocoHideTab(true);
       };
@@ -859,6 +862,64 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       document.body.appendChild(panel);
     }
 
+    function positionPanel() {
+      var p = document.getElementById('chocoMainTabPanel');
+      if (!p) return;
+      var topOffset = 52;
+      var leftOffset = 0;
+
+      if (mode === 'top') {
+        var topAnchor = document.getElementById('chocoTopNavItem');
+        if (topAnchor && topAnchor.getBoundingClientRect) {
+          var tRect = topAnchor.getBoundingClientRect();
+          if (tRect.bottom >= 36 && tRect.bottom <= 180) {
+            topOffset = Math.round(tRect.bottom);
+          } else {
+            topOffset = 64;
+          }
+        }
+        leftOffset = 0;
+      } else {
+        var railEl =
+          document.getElementById('MainLeft') ||
+          document.getElementById('LeftMenu') ||
+          (navItem && navItem.parentElement);
+        if (railEl && railEl.getBoundingClientRect) {
+          var railRect = railEl.getBoundingClientRect();
+          if (railRect.width > 0 && railRect.width < 260) {
+            leftOffset = Math.round(railRect.right);
+          }
+        }
+        // Leave clearance at the top so MeshCentral's masthead & top-right user profile menu stay visible and clickable
+        var headerSelectors = ['#MainTop', '#Masthead', '#masthead', '#header', '#topbar', '#UserDropDown', '#userDropdown', '#LogoutControl'];
+        var detectedTop = 0;
+        for (var h = 0; h < headerSelectors.length; h++) {
+          var el = document.querySelector(headerSelectors[h]);
+          if (el && el.getBoundingClientRect) {
+            var hr = el.getBoundingClientRect();
+            if (hr.height > 0 && hr.top < 80 && hr.bottom >= 32 && hr.bottom <= 140) {
+              if (hr.bottom > detectedTop) detectedTop = Math.round(hr.bottom);
+            }
+          }
+        }
+        topOffset = detectedTop >= 44 ? detectedTop : 54;
+      }
+
+      p.style.left = leftOffset + 'px';
+      p.style.top = topOffset + 'px';
+    }
+
+    positionPanel();
+    if (!window.__chocoResizeBound) {
+      window.__chocoResizeBound = true;
+      window.addEventListener('resize', function () {
+        var openPanel = document.getElementById('chocoMainTabPanel');
+        if (openPanel && openPanel.style.display !== 'none') {
+          pluginHandler['${shortName}'].chocoOpenTab(nodeId);
+        }
+      });
+    }
+
     var targetFrame = document.getElementById('chocoMainTabFrame');
     var query = '/pluginadmin.ashx?pin=${shortName}&embed=1';
     if (nodeId) {
@@ -869,22 +930,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       targetFrame.setAttribute('data-src', query);
     }
 
-    // Anchor panel flush to the right edge of MeshCentral's narrow left rail
-    if (railEl && railEl.getBoundingClientRect) {
-      var railRect = railEl.getBoundingClientRect();
-      if (railRect.width > 0 && railRect.width < 260) {
-        panel.style.left = Math.round(railRect.right) + 'px';
-      } else {
-        panel.style.left = '0';
-      }
-    }
-
-    // Match MeshCentral's native selected rail tab: light slate bg, deep blue icon, zero radius
+    // Match MeshCentral's native selected tab look (light slate bg, deep blue icon/text, zero radius on left rail)
     if (navItem) {
       var activeBg = '#e8edf3';
       var activeColor = '#0c3b73';
-      if (navItem.parentElement) {
-        var currentSelected = navItem.parentElement.querySelectorAll('.mselect');
+      var scope = (navItem.closest && navItem.closest('#MainLeft, #LeftMenu, #MainMenu, #TopMenu, #masthead, nav, table')) || navItem.parentElement;
+      if (scope) {
+        var currentSelected = scope.querySelectorAll('.mselect');
         for (var i = 0; i < currentSelected.length; i++) {
           if (currentSelected[i].id === 'chocoTopNavItem') continue;
           var computed = window.getComputedStyle ? window.getComputedStyle(currentSelected[i]) : null;
@@ -911,120 +963,247 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   obj.onWebUIStartupEnd = function () {
     if (document.getElementById('chocoTopNavItem')) return;
 
-    // Find MeshCentral's left icon rail without cloning oversized icon-font styles
-    var anchor =
-      document.getElementById('LeftMenuMyServer') ||
-      document.getElementById('LeftMenuMyEvents') ||
-      document.querySelector('#MainLeft a[onclick*="go(4)"]') ||
-      document.querySelector('#MainLeft a[onclick*="go(1)"]') ||
-      document.querySelector('a[onclick*="go(4)"]');
+    function isVisible(el) {
+      if (!el || !el.getBoundingClientRect) return false;
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+      var rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    }
 
-    var navHost = anchor ? anchor.parentElement : null;
-    if (anchor && navHost) {
-      var anchorRect = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
-      var itemHeight = anchorRect && anchorRect.height >= 36 && anchorRect.height <= 80 ? Math.round(anchorRect.height) : 54;
+    function firstVisible(selectors) {
+      for (var i = 0; i < selectors.length; i++) {
+        var nodes = document.querySelectorAll(selectors[i]);
+        for (var j = 0; j < nodes.length; j++) {
+          if (isVisible(nodes[j])) return nodes[j];
+        }
+      }
+      return null;
+    }
 
-      var btn = document.createElement('button');
-      btn.id = 'chocoTopNavItem';
-      btn.type = 'button';
-      btn.title = 'Chocolatey Software Deploy';
-      btn.setAttribute('aria-label', 'Chocolatey Software Deploy');
-      btn.style.display = 'flex';
-      btn.style.alignItems = 'center';
-      btn.style.justifyContent = 'center';
-      btn.style.width = '100%';
-      btn.style.height = itemHeight + 'px';
-      btn.style.flex = '0 0 ' + itemHeight + 'px';
-      btn.style.margin = '0';
-      btn.style.padding = '0';
-      btn.style.background = 'transparent';
-      btn.style.border = '0';
-      btn.style.borderRadius = '0';
-      btn.style.color = '#ffffff';
-      btn.style.cursor = 'pointer';
-      btn.style.boxSizing = 'border-box';
-      btn.style.lineHeight = '0';
-      btn.style.fontSize = '0';
-
+    function buildCubeIcon(size, strokeWidth) {
       var svgNS = 'http://www.w3.org/2000/svg';
       var icon = document.createElementNS(svgNS, 'svg');
-      icon.setAttribute('width', '26');
-      icon.setAttribute('height', '26');
+      icon.setAttribute('width', String(size));
+      icon.setAttribute('height', String(size));
       icon.setAttribute('viewBox', '0 0 24 24');
       icon.setAttribute('fill', 'none');
       icon.setAttribute('aria-hidden', 'true');
       icon.style.display = 'block';
+      icon.style.flexShrink = '0';
 
       var hex = document.createElementNS(svgNS, 'path');
-      hex.setAttribute('d', 'M12 3L20 7.5V16.5L12 21L4 16.5V7.5L12 3Z');
+      hex.setAttribute('d', 'M12 2.5L20.5 7.25V16.75L12 21.5L3.5 16.75V7.25L12 2.5Z');
       hex.setAttribute('stroke', 'currentColor');
-      hex.setAttribute('stroke-width', '2');
+      hex.setAttribute('stroke-width', String(strokeWidth));
       hex.setAttribute('stroke-linejoin', 'round');
 
       var inner = document.createElementNS(svgNS, 'path');
-      inner.setAttribute('d', 'M4 7.5L12 12L20 7.5M12 12V21');
+      inner.setAttribute('d', 'M3.5 7.25L12 12L20.5 7.25M12 12V21.5');
       inner.setAttribute('stroke', 'currentColor');
-      inner.setAttribute('stroke-width', '2');
+      inner.setAttribute('stroke-width', String(strokeWidth));
       inner.setAttribute('stroke-linejoin', 'round');
 
       icon.appendChild(hex);
       icon.appendChild(inner);
-      btn.appendChild(icon);
+      return icon;
+    }
 
-      btn.onmouseenter = function () {
-        if (btn.getAttribute('aria-current') !== 'page') {
-          btn.style.background = 'rgba(255,255,255,0.12)';
+    function bindSiblingClose(scope) {
+      if (!scope) return;
+      var siblings = scope.querySelectorAll('a, div[onclick], td[onclick], span[onclick], button');
+      for (var i = 0; i < siblings.length; i++) {
+        var el = siblings[i];
+        if (el.id === 'chocoTopNavItem' || el.getAttribute('data-choco-bound') === '1') continue;
+        el.setAttribute('data-choco-bound', '1');
+        el.addEventListener('click', function () {
+          pluginHandler['${shortName}'].chocoHideTab(false);
+        });
+      }
+    }
+
+    // 1. Check visible Left Bar interface first
+    var leftAnchor = firstVisible([
+      '#LeftMenuMyServer',
+      '#LeftMenuMyEvents',
+      '#LeftMenuMyDevices',
+      '#MainLeft a[onclick*="go(4)"]',
+      '#MainLeft a[onclick*="go(1)"]'
+    ]);
+
+    if (leftAnchor && leftAnchor.parentElement) {
+      var lHost = leftAnchor.parentElement;
+      var lRect = leftAnchor.getBoundingClientRect();
+      var itemHeight = lRect.height >= 40 && lRect.height <= 90 ? Math.round(lRect.height) : 60;
+
+      var lBtn = document.createElement('button');
+      lBtn.id = 'chocoTopNavItem';
+      lBtn.type = 'button';
+      lBtn.title = 'Chocolatey Software Deploy';
+      lBtn.setAttribute('aria-label', 'Chocolatey Software Deploy');
+      lBtn.setAttribute('data-choco-mode', 'left');
+      lBtn.setAttribute('data-choco-orig-bg', 'transparent');
+      lBtn.setAttribute('data-choco-orig-color', '#ffffff');
+      lBtn.style.display = 'flex';
+      lBtn.style.alignItems = 'center';
+      lBtn.style.justifyContent = 'center';
+      lBtn.style.width = '100%';
+      lBtn.style.height = itemHeight + 'px';
+      lBtn.style.flex = '0 0 ' + itemHeight + 'px';
+      lBtn.style.margin = '0';
+      lBtn.style.padding = '0';
+      lBtn.style.background = 'transparent';
+      lBtn.style.border = '0';
+      lBtn.style.borderRadius = '0';
+      lBtn.style.color = '#ffffff';
+      lBtn.style.cursor = 'pointer';
+      lBtn.style.boxSizing = 'border-box';
+      lBtn.style.lineHeight = '0';
+      lBtn.style.fontSize = '0';
+      lBtn.style.outline = 'none';
+
+      // Larger 34x34 icon to match MeshCentral's native left-bar icons
+      lBtn.appendChild(buildCubeIcon(34, 2.1));
+
+      lBtn.onmouseenter = function () {
+        if (lBtn.getAttribute('aria-current') !== 'page') {
+          lBtn.style.background = 'rgba(255,255,255,0.12)';
         }
       };
-      btn.onmouseleave = function () {
-        if (btn.getAttribute('aria-current') !== 'page') {
-          btn.style.background = 'transparent';
+      lBtn.onmouseleave = function () {
+        if (lBtn.getAttribute('aria-current') !== 'page') {
+          lBtn.style.background = 'transparent';
         }
       };
-      btn.onclick = function (evt) {
+      lBtn.onclick = function (evt) {
         if (evt && evt.preventDefault) evt.preventDefault();
         pluginHandler['${shortName}'].chocoOpenTab();
         return false;
       };
 
-      if (anchor.nextSibling) {
-        navHost.insertBefore(btn, anchor.nextSibling);
+      if (leftAnchor.nextSibling) {
+        lHost.insertBefore(lBtn, leftAnchor.nextSibling);
       } else {
-        navHost.appendChild(btn);
+        lHost.appendChild(lBtn);
+      }
+      bindSiblingClose(lHost);
+      return;
+    }
+
+    // 2. Check visible Top Interface (horizontal tab bar)
+    var topAnchor = firstVisible([
+      '#MainMenuMyServer',
+      '#MainMenuMyEvents',
+      '#MainMenuMyUsers',
+      '#MainMenuMyFiles',
+      '#MainMenuMyDevices',
+      '#MainMenu a[onclick*="go(4)"]',
+      '#MainMenu div[onclick*="go(4)"]',
+      '#MainMenu td[onclick*="go(4)"]',
+      '#TopMenu a[onclick*="go(4)"]',
+      'a[onclick*="go(4)"]',
+      'div[onclick*="go(4)"]',
+      'td[onclick*="go(4)"]'
+    ]);
+
+    if (topAnchor && topAnchor.parentElement) {
+      var tHost = topAnchor.parentElement;
+      var tStyle = window.getComputedStyle ? window.getComputedStyle(topAnchor) : null;
+      var tRect = topAnchor.getBoundingClientRect();
+      var baseColor = (tStyle && tStyle.color && tStyle.color !== 'rgb(0, 0, 0)') ? tStyle.color : '#ffffff';
+      var tFont = tStyle && tStyle.fontFamily ? tStyle.fontFamily : 'system-ui, -apple-system, sans-serif';
+      var tFontSize = tStyle && tStyle.fontSize ? tStyle.fontSize : '13px';
+      var tHeight = tRect.height >= 28 && tRect.height <= 64 ? Math.round(tRect.height) : 36;
+
+      var tBtn = document.createElement('button');
+      tBtn.id = 'chocoTopNavItem';
+      tBtn.type = 'button';
+      tBtn.title = 'Chocolatey Software Deploy';
+      tBtn.setAttribute('data-choco-mode', 'top');
+      tBtn.setAttribute('data-choco-orig-bg', 'transparent');
+      tBtn.setAttribute('data-choco-orig-color', baseColor);
+      tBtn.style.display = 'inline-flex';
+      tBtn.style.alignItems = 'center';
+      tBtn.style.gap = '6px';
+      tBtn.style.height = tHeight + 'px';
+      tBtn.style.padding = '0 14px';
+      tBtn.style.margin = '0 2px';
+      tBtn.style.background = 'transparent';
+      tBtn.style.color = baseColor;
+      tBtn.style.border = '0';
+      tBtn.style.borderRadius = '4px 4px 0 0';
+      tBtn.style.fontFamily = tFont;
+      tBtn.style.fontSize = tFontSize;
+      tBtn.style.fontWeight = '600';
+      tBtn.style.cursor = 'pointer';
+      tBtn.style.whiteSpace = 'nowrap';
+      tBtn.style.verticalAlign = 'middle';
+      tBtn.style.outline = 'none';
+      tBtn.appendChild(buildCubeIcon(16, 2));
+      var tLabel = document.createElement('span');
+      tLabel.textContent = 'Chocolatey';
+      tBtn.appendChild(tLabel);
+
+      tBtn.onmouseenter = function () {
+        if (tBtn.getAttribute('aria-current') !== 'page') {
+          tBtn.style.background = 'rgba(255,255,255,0.14)';
+        }
+      };
+      tBtn.onmouseleave = function () {
+        if (tBtn.getAttribute('aria-current') !== 'page') {
+          tBtn.style.background = 'transparent';
+        }
+      };
+      tBtn.onclick = function (evt) {
+        if (evt && evt.preventDefault) evt.preventDefault();
+        pluginHandler['${shortName}'].chocoOpenTab();
+        return false;
+      };
+
+      var toInsert = tBtn;
+      if (topAnchor.tagName === 'TD') {
+        var td = document.createElement('td');
+        td.style.padding = '0';
+        td.style.verticalAlign = 'middle';
+        td.appendChild(tBtn);
+        toInsert = td;
       }
 
-      // Hide the Chocolatey panel when the user clicks any native MeshCentral nav link
-      var siblingLinks = navHost.querySelectorAll('a, div[onclick], button');
-      for (var i = 0; i < siblingLinks.length; i++) {
-        var el = siblingLinks[i];
-        if (el.id === 'chocoTopNavItem') continue;
-        el.addEventListener('click', function () {
-          pluginHandler['${shortName}'].chocoHideTab(false);
-        });
+      if (topAnchor.nextSibling) {
+        tHost.insertBefore(toInsert, topAnchor.nextSibling);
+      } else {
+        tHost.appendChild(toInsert);
       }
-    } else {
-      // Fallback: place a compact fixed top-right tab button if a custom theme removes MainLeft
-      var fallbackBtn = document.createElement('button');
-      fallbackBtn.id = 'chocoTopNavItem';
-      fallbackBtn.type = 'button';
-      fallbackBtn.textContent = 'Chocolatey';
-      fallbackBtn.style.position = 'fixed';
-      fallbackBtn.style.top = '10px';
-      fallbackBtn.style.right = '14px';
-      fallbackBtn.style.zIndex = '35';
-      fallbackBtn.style.background = '#1d4ed8';
-      fallbackBtn.style.color = '#ffffff';
-      fallbackBtn.style.border = '0';
-      fallbackBtn.style.borderRadius = '6px';
-      fallbackBtn.style.padding = '6px 12px';
-      fallbackBtn.style.fontSize = '12px';
-      fallbackBtn.style.fontWeight = '600';
-      fallbackBtn.style.cursor = 'pointer';
-      fallbackBtn.onclick = function () {
-        pluginHandler['${shortName}'].chocoOpenTab();
-      };
-      document.body.appendChild(fallbackBtn);
+
+      var topScope = (tHost.closest && tHost.closest('#MainMenu, #TopMenu, #masthead, table')) || tHost;
+      bindSiblingClose(topScope);
+      return;
     }
+
+    // 3. Fallback floating button if a custom theme uses non-standard nav IDs
+    var fallbackBtn = document.createElement('button');
+    fallbackBtn.id = 'chocoTopNavItem';
+    fallbackBtn.type = 'button';
+    fallbackBtn.setAttribute('data-choco-mode', 'top');
+    fallbackBtn.setAttribute('data-choco-orig-bg', '#1d4ed8');
+    fallbackBtn.setAttribute('data-choco-orig-color', '#ffffff');
+    fallbackBtn.textContent = 'Chocolatey';
+    fallbackBtn.style.position = 'fixed';
+    fallbackBtn.style.top = '10px';
+    fallbackBtn.style.right = '220px';
+    fallbackBtn.style.zIndex = '35';
+    fallbackBtn.style.background = '#1d4ed8';
+    fallbackBtn.style.color = '#ffffff';
+    fallbackBtn.style.border = '0';
+    fallbackBtn.style.borderRadius = '6px';
+    fallbackBtn.style.padding = '6px 12px';
+    fallbackBtn.style.fontSize = '12px';
+    fallbackBtn.style.fontWeight = '600';
+    fallbackBtn.style.cursor = 'pointer';
+    fallbackBtn.onclick = function () {
+      pluginHandler['${shortName}'].chocoOpenTab();
+    };
+    document.body.appendChild(fallbackBtn);
   };
 
   obj.onDeviceRefreshEnd = function () {
@@ -1256,11 +1435,11 @@ module.exports = { consoleaction };
     .tab:hover { color: #0f172a; }
     .tab.active { color: #1d4ed8; border-bottom-color: #1d4ed8; }
     .ver { font-family: ui-monospace, monospace; font-size: 12px; color: #64748b; }
-    .main { max-width: 1280px; margin: 0 auto; padding: 20px 24px; }
+    .main { max-width: 1520px; margin: 0 auto; padding: 20px 24px; }
     .pane { display: none; }
     .pane.active { display: block; }
-    .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; align-items: start; }
-    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr); gap: 20px; align-items: start; }
+    @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
     .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
     .card-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #e2e8f0; }
     .card-hd h2 { margin: 0; font-size: 14px; font-weight: 600; }
@@ -1269,12 +1448,24 @@ module.exports = { consoleaction };
     input[type="text"], input[type="number"], input[type="email"], select { height: 36px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 13px; color: #0f172a; background: #fff; }
     input.grow { flex: 1; min-width: 180px; }
     button.btn { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    button.btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
     button.btn:hover { background: #f1f5f9; }
     button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
     button.primary:hover { background: #1e40af; }
     button.primary:disabled { background: #94a3b8; border-color: #94a3b8; cursor: not-allowed; }
     button.danger { color: #b91c1c; border-color: #fecaca; }
-    .list { max-height: 360px; overflow-y: auto; }
+    .list { max-height: 540px; overflow-y: auto; }
+    .tree-list { max-height: 500px; min-height: 300px; overflow-y: auto; }
+    .tree-group-hd { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; cursor: pointer; user-select: none; }
+    .tree-group-hd:hover { background: #f1f5f9; }
+    .tree-chevron { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: #475569; cursor: pointer; font-size: 12px; padding: 0; flex-shrink: 0; }
+    .tree-group-name { font-size: 13px; font-weight: 700; color: #0f172a; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-group-meta { font-size: 12px; color: #64748b; white-space: nowrap; }
+    .tree-group-action { background: transparent; border: 1px solid #cbd5e1; border-radius: 5px; color: #1d4ed8; font-size: 11px; font-weight: 600; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+    .tree-group-action:hover { background: #eff6ff; border-color: #93c5fd; }
+    .tree-node { display: flex; align-items: flex-start; gap: 10px; padding: 9px 16px 9px 42px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
+    .tree-node:hover { background: #f8fafc; }
+    .tree-node.selected { background: #eff6ff; }
     .item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
     .item:hover { background: #f8fafc; }
     .item.selected { background: #eff6ff; }
@@ -1316,10 +1507,10 @@ module.exports = { consoleaction };
         <div class="card">
           <div class="card-hd">
             <h2>Chocolatey Packages</h2>
-            <span id="pkgFeedLabel" class="muted">Catalog</span>
+            <span id="pkgFeedLabel" class="muted">Searching Chocolatey...</span>
           </div>
           <div class="card-bd row" style="border-bottom:1px solid #f1f5f9;">
-            <input id="pkgSearch" type="text" class="grow" placeholder="Search packages (e.g. chrome, 7zip, vscode)..." />
+            <input id="pkgSearch" type="text" class="grow" placeholder="Search live Chocolatey feed (e.g. chrome, 7zip, vscode)..." />
             <input id="customPkg" type="text" style="width:130px" placeholder="Custom ID" />
             <button id="addCustomBtn" type="button" class="btn">Add</button>
           </div>
@@ -1330,14 +1521,23 @@ module.exports = { consoleaction };
           <div class="card">
             <div class="card-hd">
               <h2>Target MeshCentral Devices</h2>
-              <button id="refreshNodesBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;">Refresh</button>
+              <div class="row">
+                <span id="nodeCount" class="muted">0 selected</span>
+                <button id="refreshNodesBtn" type="button" class="btn btn-sm">Refresh</button>
+              </div>
             </div>
-            <div class="card-bd row" style="padding-top:8px;padding-bottom:8px;border-bottom:1px solid #f1f5f9;">
-              <button id="selectOnlineBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;">Select online</button>
-              <button id="clearNodesBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;">Clear</button>
-              <span id="nodeCount" class="muted">0 selected</span>
+            <div class="card-bd" style="padding-top:10px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
+              <div class="row" style="margin-bottom:8px;">
+                <input id="nodeSearch" type="text" class="grow" placeholder="Filter devices or groups..." style="height:32px;" />
+              </div>
+              <div class="row">
+                <button id="selectOnlineBtn" type="button" class="btn btn-sm">Select all online</button>
+                <button id="expandAllBtn" type="button" class="btn btn-sm">Expand all</button>
+                <button id="collapseAllBtn" type="button" class="btn btn-sm">Collapse all</button>
+                <button id="clearNodesBtn" type="button" class="btn btn-sm">Clear</button>
+              </div>
             </div>
-            <div id="nodeList" class="list" style="max-height:240px;"></div>
+            <div id="nodeList" class="tree-list"></div>
           </div>
 
           <div class="card">
@@ -1545,6 +1745,24 @@ module.exports = { consoleaction };
       }
     }
 
+    const collapsedGroups = new Set();
+    let nodeFilterQuery = '';
+
+    function getFilteredGroups() {
+      const q = nodeFilterQuery.trim().toLowerCase();
+      const map = new Map();
+      for (const node of nodes) {
+        const gName = node.group || 'Default';
+        if (q) {
+          const hit = node.name.toLowerCase().indexOf(q) >= 0 || gName.toLowerCase().indexOf(q) >= 0 || (node.os || '').toLowerCase().indexOf(q) >= 0;
+          if (!hit) continue;
+        }
+        if (!map.has(gName)) map.set(gName, []);
+        map.get(gName).push(node);
+      }
+      return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    }
+
     function renderNodes() {
       const list = document.getElementById('nodeList');
       list.textContent = '';
@@ -1555,41 +1773,151 @@ module.exports = { consoleaction };
         list.appendChild(empty);
         return;
       }
-      for (const node of nodes) {
-        const row = document.createElement('div');
-        const isSel = selectedNodes.has(node.id);
-        row.className = 'item' + (isSel ? ' selected' : '');
-        const cb = document.createElement('input');
-        cb.type = 'checkbox';
-        cb.checked = isSel;
-        cb.style.marginTop = '3px';
-        const body = document.createElement('div');
-        body.style.flex = '1';
-        const top = document.createElement('div');
-        top.className = 'row';
-        top.style.justifyContent = 'space-between';
-        const nm = document.createElement('span');
-        nm.className = 'item-title';
-        nm.textContent = node.name;
-        const st = document.createElement('span');
-        st.className = node.online ? 'status-on' : 'status-off';
-        st.textContent = node.online ? 'Online' : 'Offline';
-        top.appendChild(nm);
-        top.appendChild(st);
-        const sub = document.createElement('div');
-        sub.className = 'item-sub';
-        sub.textContent = node.group + ' · ' + node.os;
-        body.appendChild(top);
-        body.appendChild(sub);
-        row.appendChild(cb);
-        row.appendChild(body);
-        row.addEventListener('click', (e) => {
-          if (e.target !== cb) cb.checked = !cb.checked;
-          if (cb.checked) selectedNodes.add(node.id); else selectedNodes.delete(node.id);
-          row.classList.toggle('selected', cb.checked);
+
+      const grouped = getFilteredGroups();
+      if (!grouped.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-bd muted';
+        empty.textContent = 'No devices or groups match your filter.';
+        list.appendChild(empty);
+        return;
+      }
+
+      for (const entry of grouped) {
+        const groupName = entry[0];
+        const groupNodes = entry[1];
+        const isCollapsed = !nodeFilterQuery.trim() && collapsedGroups.has(groupName);
+        const onlineInGroup = groupNodes.filter((n) => n.online);
+        const selectedInGroup = groupNodes.filter((n) => selectedNodes.has(n.id));
+        const allSelected = selectedInGroup.length === groupNodes.length && groupNodes.length > 0;
+        const someSelected = selectedInGroup.length > 0 && !allSelected;
+
+        const header = document.createElement('div');
+        header.className = 'tree-group-hd';
+
+        const chev = document.createElement('button');
+        chev.type = 'button';
+        chev.className = 'tree-chevron';
+        chev.textContent = isCollapsed ? '▸' : '▾';
+        chev.setAttribute('aria-label', (isCollapsed ? 'Expand ' : 'Collapse ') + groupName);
+        chev.onclick = (e) => {
+          e.stopPropagation();
+          if (collapsedGroups.has(groupName)) collapsedGroups.delete(groupName);
+          else collapsedGroups.add(groupName);
+          renderNodes();
+        };
+
+        const gCb = document.createElement('input');
+        gCb.type = 'checkbox';
+        gCb.checked = allSelected;
+        gCb.indeterminate = someSelected;
+        gCb.title = allSelected ? 'Deselect all in ' + groupName : 'Select all in ' + groupName;
+        gCb.onclick = (e) => {
+          e.stopPropagation();
+          if (allSelected) {
+            for (const n of groupNodes) selectedNodes.delete(n.id);
+          } else {
+            for (const n of groupNodes) selectedNodes.add(n.id);
+          }
+          renderNodes();
           updateDeployButton();
-        });
-        list.appendChild(row);
+        };
+
+        const gTitle = document.createElement('span');
+        gTitle.className = 'tree-group-name';
+        gTitle.textContent = groupName;
+
+        const gMeta = document.createElement('span');
+        gMeta.className = 'tree-group-meta';
+        gMeta.textContent = onlineInGroup.length + '/' + groupNodes.length + ' online' + (selectedInGroup.length ? ' · ' + selectedInGroup.length + ' selected' : '');
+
+        header.appendChild(chev);
+        header.appendChild(gCb);
+        header.appendChild(gTitle);
+        header.appendChild(gMeta);
+
+        if (onlineInGroup.length > 0 && onlineInGroup.length < groupNodes.length) {
+          const selOnBtn = document.createElement('button');
+          selOnBtn.type = 'button';
+          selOnBtn.className = 'tree-group-action';
+          selOnBtn.textContent = 'Online';
+          selOnBtn.title = 'Select all online devices in ' + groupName;
+          selOnBtn.onclick = (e) => {
+            e.stopPropagation();
+            for (const n of onlineInGroup) selectedNodes.add(n.id);
+            renderNodes();
+            updateDeployButton();
+          };
+          header.appendChild(selOnBtn);
+        } else {
+          const selAllBtn = document.createElement('button');
+          selAllBtn.type = 'button';
+          selAllBtn.className = 'tree-group-action';
+          selAllBtn.textContent = allSelected ? 'Clear' : 'Select all';
+          selAllBtn.onclick = (e) => {
+            e.stopPropagation();
+            if (allSelected) {
+              for (const n of groupNodes) selectedNodes.delete(n.id);
+            } else {
+              for (const n of groupNodes) selectedNodes.add(n.id);
+            }
+            renderNodes();
+            updateDeployButton();
+          };
+          header.appendChild(selAllBtn);
+        }
+
+        header.onclick = () => {
+          if (collapsedGroups.has(groupName)) collapsedGroups.delete(groupName);
+          else collapsedGroups.add(groupName);
+          renderNodes();
+        };
+
+        list.appendChild(header);
+
+        if (!isCollapsed) {
+          for (const node of groupNodes) {
+            const row = document.createElement('div');
+            const isSel = selectedNodes.has(node.id);
+            row.className = 'tree-node' + (isSel ? ' selected' : '');
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = isSel;
+            cb.style.marginTop = '3px';
+            const body = document.createElement('div');
+            body.style.flex = '1';
+            body.style.minWidth = '0';
+            const top = document.createElement('div');
+            top.className = 'row';
+            top.style.justifyContent = 'space-between';
+            top.style.flexWrap = 'nowrap';
+            const nm = document.createElement('span');
+            nm.className = 'item-title';
+            nm.style.overflow = 'hidden';
+            nm.style.textOverflow = 'ellipsis';
+            nm.style.whiteSpace = 'nowrap';
+            nm.textContent = node.name;
+            const st = document.createElement('span');
+            st.className = node.online ? 'status-on' : 'status-off';
+            st.textContent = node.online ? 'Online' : 'Offline';
+            top.appendChild(nm);
+            top.appendChild(st);
+            const sub = document.createElement('div');
+            sub.className = 'item-sub';
+            sub.textContent = node.os;
+            body.appendChild(top);
+            body.appendChild(sub);
+            row.appendChild(cb);
+            row.appendChild(body);
+            row.addEventListener('click', (e) => {
+              if (e.target !== cb) cb.checked = !cb.checked;
+              if (cb.checked) selectedNodes.add(node.id); else selectedNodes.delete(node.id);
+              renderNodes();
+              updateDeployButton();
+            });
+            list.appendChild(row);
+          }
+        }
       }
     }
 
@@ -1754,6 +2082,18 @@ module.exports = { consoleaction };
     });
     document.getElementById('actionSelect').addEventListener('change', updateDeployButton);
     document.getElementById('refreshNodesBtn').addEventListener('click', loadNodes);
+    document.getElementById('nodeSearch').addEventListener('input', (e) => {
+      nodeFilterQuery = e.target.value || '';
+      renderNodes();
+    });
+    document.getElementById('expandAllBtn').addEventListener('click', () => {
+      collapsedGroups.clear();
+      renderNodes();
+    });
+    document.getElementById('collapseAllBtn').addEventListener('click', () => {
+      for (const n of nodes) collapsedGroups.add(n.group || 'Default');
+      renderNodes();
+    });
     document.getElementById('selectOnlineBtn').addEventListener('click', () => {
       nodes.filter((n) => n.online).forEach((n) => selectedNodes.add(n.id));
       renderNodes();

@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Download,
+  Folder,
+  Minus,
   Monitor,
   Play,
   Plus,
@@ -64,6 +68,8 @@ export function PackagesView({
   const [loading, setLoading] = useState(false);
   const [action, setAction] = useState<'install' | 'upgrade' | 'uninstall'>('install');
   const [groupFilter, setGroupFilter] = useState<string>('All Groups');
+  const [nodeSearch, setNodeSearch] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [customId, setCustomId] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
 
@@ -117,9 +123,46 @@ export function PackagesView({
   }, [endpoints]);
 
   const visibleEndpoints = useMemo(() => {
-    if (groupFilter === 'All Groups') return endpoints;
-    return endpoints.filter((e) => e.group === groupFilter);
-  }, [endpoints, groupFilter]);
+    const q = nodeSearch.trim().toLowerCase();
+    return endpoints.filter((e) => {
+      if (groupFilter !== 'All Groups' && e.group !== groupFilter) return false;
+      if (!q) return true;
+      return (
+        e.hostname.toLowerCase().includes(q) ||
+        e.group.toLowerCase().includes(q) ||
+        e.os.toLowerCase().includes(q) ||
+        e.ip.toLowerCase().includes(q)
+      );
+    });
+  }, [endpoints, groupFilter, nodeSearch]);
+
+  const groupedEndpoints = useMemo(() => {
+    const map = new Map<string, EndpointMachine[]>();
+    for (const machine of visibleEndpoints) {
+      const list = map.get(machine.group) || [];
+      list.push(machine);
+      map.set(machine.group, list);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [visibleEndpoints]);
+
+  function toggleGroupExpand(group: string) {
+    setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+  }
+
+  function toggleGroupSelection(groupMachines: EndpointMachine[]) {
+    const onlineMachines = groupMachines.filter((m) => m.online);
+    if (onlineMachines.length === 0) return;
+    const allSelected = onlineMachines.every((m) => selectedMachineIds.includes(m.id));
+    for (const machine of onlineMachines) {
+      const isSelected = selectedMachineIds.includes(machine.id);
+      if (allSelected && isSelected) {
+        onToggleMachine(machine.id);
+      } else if (!allSelected && !isSelected) {
+        onToggleMachine(machine.id);
+      }
+    }
+  }
 
   const selectedPkgSet = useMemo(
     () => new Set(selectedPackages.map((p) => p.id)),
@@ -185,7 +228,7 @@ export function PackagesView({
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Package Catalog */}
-        <section className="xl:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 space-y-3">
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
@@ -348,8 +391,8 @@ export function PackagesView({
           </div>
         </section>
 
-        {/* Right: Target Endpoints & Deployment Options */}
-        <div className="xl:col-span-5 space-y-5">
+        {/* Right: Target Endpoints Tree View & Deployment Options */}
+        <div className="xl:col-span-6 space-y-5">
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="p-4 border-b border-slate-200 space-y-3">
               <div className="flex items-center justify-between gap-3">
@@ -358,7 +401,7 @@ export function PackagesView({
                     Target Windows Endpoints
                   </h2>
                   <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-                    {selectedMachineIds.length} of {onlineCount} online machines selected
+                    {selectedMachineIds.length} of {onlineCount} online machines selected across {groupedEndpoints.length} group{groupedEndpoints.length === 1 ? '' : 's'}
                   </p>
                 </div>
                 <select
@@ -371,6 +414,17 @@ export function PackagesView({
                     <option key={g} value={g}>{g}</option>
                   ))}
                 </select>
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={nodeSearch}
+                  onChange={(e) => setNodeSearch(e.target.value)}
+                  placeholder="Filter devices or groups..."
+                  className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none"
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -392,6 +446,26 @@ export function PackagesView({
                 <span aria-hidden="true" className="text-slate-300">·</span>
                 <button
                   type="button"
+                  onClick={() => setCollapsedGroups({})}
+                  className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
+                >
+                  Expand all
+                </button>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    for (const [g] of groupedEndpoints) next[g] = true;
+                    setCollapsedGroups(next);
+                  }}
+                  className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
+                >
+                  Collapse all
+                </button>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <button
+                  type="button"
                   onClick={onClearMachines}
                   className="text-slate-500 hover:text-slate-800 hover:underline whitespace-nowrap"
                 >
@@ -400,70 +474,150 @@ export function PackagesView({
               </div>
             </div>
 
-            <div className="divide-y divide-slate-100 max-h-[340px] overflow-y-auto">
-              {visibleEndpoints.map((machine) => {
-                const checked = selectedMachineIds.includes(machine.id);
-                return (
-                  <button
-                    key={machine.id}
-                    type="button"
-                    disabled={!machine.online}
-                    onClick={() => onToggleMachine(machine.id)}
-                    className={`w-full px-4 py-3 flex items-start gap-3 text-left transition-colors ${
-                      !machine.online
-                        ? 'opacity-55 cursor-not-allowed bg-slate-50/60'
-                        : checked
-                          ? 'bg-blue-50/70'
-                          : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <span
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                        checked
-                          ? 'bg-blue-700 border-blue-700 text-white'
-                          : 'bg-white border-slate-300'
-                      }`}
-                    >
-                      {checked && <Check className="w-3 h-3 stroke-[3]" />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
-                          <Monitor className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          {machine.hostname}
-                        </span>
-                        <span
-                          className={`text-xs font-medium whitespace-nowrap shrink-0 ${
-                            !machine.online
-                              ? 'text-slate-500'
-                              : machine.chocoInstalled
-                                ? 'text-emerald-700'
-                                : 'text-amber-700'
+            <div className="divide-y divide-slate-200 max-h-[500px] min-h-[300px] overflow-y-auto">
+              {groupedEndpoints.length === 0 ? (
+                <div className="px-6 py-12 text-center text-xs text-slate-500">
+                  No devices or groups match your filter.
+                </div>
+              ) : (
+                groupedEndpoints.map(([groupName, groupMachines]) => {
+                  const isCollapsed = !nodeSearch.trim() && Boolean(collapsedGroups[groupName]);
+                  const onlineInGroup = groupMachines.filter((m) => m.online);
+                  const selectedInGroup = onlineInGroup.filter((m) =>
+                    selectedMachineIds.includes(m.id)
+                  );
+                  const allSelected =
+                    onlineInGroup.length > 0 && selectedInGroup.length === onlineInGroup.length;
+                  const someSelected = selectedInGroup.length > 0 && !allSelected;
+
+                  return (
+                    <div key={groupName}>
+                      <div className="flex items-center gap-2.5 px-3 py-2.5 bg-slate-50 hover:bg-slate-100/80 transition-colors">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupExpand(groupName)}
+                          aria-label={isCollapsed ? `Expand ${groupName}` : `Collapse ${groupName}`}
+                          className="p-0.5 text-slate-500 hover:text-slate-800"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={onlineInGroup.length === 0}
+                          onClick={() => toggleGroupSelection(groupMachines)}
+                          aria-label={
+                            allSelected
+                              ? `Deselect all online devices in ${groupName}`
+                              : `Select all online devices in ${groupName}`
+                          }
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                            onlineInGroup.length === 0
+                              ? 'bg-slate-100 border-slate-200 cursor-not-allowed'
+                              : allSelected || someSelected
+                                ? 'bg-blue-700 border-blue-700 text-white'
+                                : 'bg-white border-slate-300 hover:border-blue-600'
                           }`}
                         >
-                          {!machine.online
-                            ? 'Offline'
-                            : machine.chocoInstalled
-                              ? `choco ${machine.chocoVersion}`
-                              : 'Needs bootstrap'}
-                        </span>
+                          {allSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                          {someSelected && <Minus className="w-3 h-3 stroke-[3]" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupExpand(groupName)}
+                          className="flex-1 min-w-0 flex items-center gap-2 text-left"
+                        >
+                          <Folder className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <span className="text-xs font-semibold text-slate-900 truncate">
+                            {groupName}
+                          </span>
+                          <span className="text-xs text-slate-500 tabular-nums shrink-0">
+                            {onlineInGroup.length}/{groupMachines.length} online
+                            {selectedInGroup.length > 0 ? ` · ${selectedInGroup.length} selected` : ''}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={onlineInGroup.length === 0}
+                          onClick={() => toggleGroupSelection(groupMachines)}
+                          className="px-2 py-0.5 text-[11px] font-medium text-blue-700 bg-white border border-slate-200 rounded hover:bg-blue-50 hover:border-blue-300 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                        >
+                          {allSelected ? 'Clear' : 'Select group'}
+                        </button>
                       </div>
-                      <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 tabular-nums">
-                        <span>{machine.group}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{machine.os}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{machine.ip}</span>
-                      </div>
-                      {machine.simulateFailure && (
-                        <p className="text-xs text-red-700 mt-1">
-                          Preview test host: triggers exit 1603 & email alert
-                        </p>
+
+                      {!isCollapsed && (
+                        <div className="divide-y divide-slate-100">
+                          {groupMachines.map((machine) => {
+                            const checked = selectedMachineIds.includes(machine.id);
+                            return (
+                              <button
+                                key={machine.id}
+                                type="button"
+                                disabled={!machine.online}
+                                onClick={() => onToggleMachine(machine.id)}
+                                className={`w-full pl-11 pr-4 py-2.5 flex items-start gap-3 text-left transition-colors ${
+                                  !machine.online
+                                    ? 'opacity-55 cursor-not-allowed bg-slate-50/40'
+                                    : checked
+                                      ? 'bg-blue-50/70'
+                                      : 'hover:bg-slate-50'
+                                }`}
+                              >
+                                <span
+                                  className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                    checked
+                                      ? 'bg-blue-700 border-blue-700 text-white'
+                                      : 'bg-white border-slate-300'
+                                  }`}
+                                >
+                                  {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                                      <Monitor className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                      {machine.hostname}
+                                    </span>
+                                    <span
+                                      className={`text-xs font-medium whitespace-nowrap shrink-0 ${
+                                        !machine.online
+                                          ? 'text-slate-500'
+                                          : machine.chocoInstalled
+                                            ? 'text-emerald-700'
+                                            : 'text-amber-700'
+                                      }`}
+                                    >
+                                      {!machine.online
+                                        ? 'Offline'
+                                        : machine.chocoInstalled
+                                          ? `choco ${machine.chocoVersion}`
+                                          : 'Needs bootstrap'}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 tabular-nums">
+                                    <span>{machine.os}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono">{machine.ip}</span>
+                                  </div>
+                                  {machine.simulateFailure && (
+                                    <p className="text-xs text-red-700 mt-1">
+                                      Preview test host: triggers exit 1603 &amp; email alert
+                                    </p>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
-                  </button>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </section>
 
