@@ -1,0 +1,39 @@
+name: Package MeshCentral Plugin
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Assemble clean MeshCentral plugin archive
+        run: |
+          mkdir -p build/choco/modules_meshcore build/choco/views
+          cp config.json choco.js scheduler.json README.md CHANGELOG.md build/choco/
+          cp plugin/package.json build/choco/package.json
+          cp modules_meshcore/choco.js build/choco/modules_meshcore/choco.js
+          cp views/choco.handlebars build/choco/views/choco.handlebars
+          (cd build/choco && zip -r ../../choco-meshcentral-plugin.zip .)
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: choco-meshcentral-plugin
+          path: choco-meshcentral-plugin.zip
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: choco-meshcentral-plugin.zip
+          generate_release_notes: true

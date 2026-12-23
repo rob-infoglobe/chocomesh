@@ -1,0 +1,47 @@
+{
+  "name": "Chocolatey Software Deploy",
+  "shortName": "choco",
+  "version": "1.2.0",
+  "author": "rob-infoglobe",
+  "description": "Remote Windows software deployment via Chocolatey with live log streaming, auto-bootstrap, bulk targeting, scheduled updates, and SMTP failure notifications.",
+  "hasAdminPanel": true,
+  "homepage": "https://github.com/rob-infoglobe/chocomesh",
+  "changelogUrl": "https://github.com/rob-infoglobe/chocomesh/blob/main/CHANGELOG.md",
+  "configUrl": "https://github.com/rob-infoglobe/chocomesh/raw/main/config.json",
+  "downloadUrl": "https://github.com/rob-infoglobe/chocomesh/archive/main.zip",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rob-infoglobe/chocomesh"
+  },
+  "versionHistoryUrl": "https://github.com/rob-infoglobe/chocomesh/releases",
+  "meshCentralCompat": ">=1.1.0",
+  "settings": {
+    "maxConcurrent": 5,
+    "bootstrapUrl": "https://community.chocolatey.org/install.ps1",
+    "logRetentionDays": 30,
+    "allowStandardUsers": false,
+    "defaultFlags": {
+      "confirmYes": true,
+      "ignoreChecksums": false,
+      "noProgress": true
+    },
+    "smtp": {
+      "enabled": true,
+      "useMeshCentralMail": true,
+      "host": "smtp.company.example",
+      "port": 587,
+      "secure": false,
+      "requireTLS": true,
+      "username": "meshcentral-alerts@company.example",
+      "passwordEnvVar": "CHOCOMESH_SMTP_PASS",
+      "fromAddress": "meshcentral@company.example",
+      "recipients": [
+        "it-ops@company.example"
+      ],
+      "triggerMode": "immediate",
+      "minFailedMachines": 1,
+      "includeLogTailLines": 25,
+      "subjectPrefix": "[MeshCentral Choco]"
+    }
+  }
+}

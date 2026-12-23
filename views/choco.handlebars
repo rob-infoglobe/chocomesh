@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>{{title}}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #f8fafc; color: #0f172a; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    input[type="text"] { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; min-width: 260px; }
+    button { padding: 8px 14px; background: #1d4ed8; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-weight: 500; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 6px; max-height: 360px; overflow: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>{{title}}</h1>
+  <div class="card">
+    <div class="row">
+      <input id="pkgInput" type="text" placeholder="Package IDs (comma-separated, e.g. 7zip,googlechrome)" />
+      <input id="nodeInput" type="text" placeholder="Target MeshCentral Node IDs" />
+      <label><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
+      <button id="deployBtn" type="button">Deploy Packages</button>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Live Installation Logs</h3>
+    <pre id="logOutput">Waiting for deployment events...</pre>
+  </div>
+  <script>
+    const logEl = document.getElementById('logOutput');
+    const es = new EventSource('/pluginadmin.ashx?pin={{shortName}}&view=stream');
+    es.addEventListener('log', (evt) => {
+      const data = JSON.parse(evt.data);
+      const line = '[' + data.entry.ts + '] [' + data.entry.hostname + '] ' + data.entry.msg + '\n';
+      logEl.textContent += line;
+      logEl.scrollTop = logEl.scrollHeight;
+    });
+    document.getElementById('deployBtn').addEventListener('click', async () => {
+      const packages = document.getElementById('pkgInput').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const nodeIds = document.getElementById('nodeInput').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const res = await fetch('/pluginadmin.ashx?pin={{shortName}}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'deploy',
+          command: 'install',
+          packages,
+          nodeIds,
+          options: { autoBootstrapChoco: document.getElementById('autoBootstrap').checked }
+        })
+      });
+      const result = await res.json();
+      logEl.textContent += JSON.stringify(result, null, 2) + '\n';
+    });
+  </script>
+</body>
+</html>
+

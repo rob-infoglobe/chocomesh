@@ -1,0 +1,6 @@
+{
+  "name": "ChocoMesh — MeshCentral Chocolatey Plugin",
+  "description": "Remote Windows software deployment plugin and console for MeshCentral powered by Chocolatey, featuring live log streaming, bulk deployment, auto-bootstrap, scheduled updates, and failure email alerts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

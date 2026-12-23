@@ -1,0 +1,67 @@
+{
+  "updatedAt": "2026-12-23T02:06:38.608Z",
+  "schedules": [
+    {
+      "id": "sched-weekly-workstations",
+      "name": "Weekly Workstation Patching",
+      "enabled": true,
+      "cadence": "weekly",
+      "cronExpression": "0 2 * * 0",
+      "windowStart": "02:00",
+      "windowDurationMinutes": 120,
+      "targetGroup": "All Groups",
+      "targetMode": "all_outdated",
+      "packages": [],
+      "excludedPackages": [
+        "python3",
+        "nodejs-lts"
+      ],
+      "autoBootstrap": true,
+      "rebootPolicy": "auto-after-window",
+      "retryCount": 2,
+      "notifyOnFailure": true
+    },
+    {
+      "id": "sched-daily-browsers",
+      "name": "Daily Browser Security Updates",
+      "enabled": true,
+      "cadence": "daily",
+      "cronExpression": "30 3 * * *",
+      "windowStart": "03:30",
+      "windowDurationMinutes": 45,
+      "targetGroup": "Finance",
+      "targetMode": "selected_packages",
+      "packages": [
+        "googlechrome",
+        "firefox",
+        "adobereader"
+      ],
+      "excludedPackages": [],
+      "autoBootstrap": true,
+      "rebootPolicy": "none",
+      "retryCount": 1,
+      "notifyOnFailure": true
+    },
+    {
+      "id": "sched-monthly-servers",
+      "name": "Monthly Server Maintenance Window",
+      "enabled": false,
+      "cadence": "monthly",
+      "cronExpression": "0 4 1 * *",
+      "windowStart": "04:00",
+      "windowDurationMinutes": 90,
+      "targetGroup": "Servers",
+      "targetMode": "selected_packages",
+      "packages": [
+        "7zip",
+        "notepadplusplus",
+        "sysinternals"
+      ],
+      "excludedPackages": [],
+      "autoBootstrap": false,
+      "rebootPolicy": "prompt",
+      "retryCount": 2,
+      "notifyOnFailure": true
+    }
+  ]
+}
