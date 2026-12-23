@@ -23,9 +23,9 @@ const PACKAGE_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   const obj = {};
   obj.parent = parent;
-  obj.meshServer = parent.parent;
+  obj.meshServer = (parent && parent.parent) || null;
   obj.VIEWS = __dirname + '/views/';
-  obj.dataDir = path.join(obj.meshServer.datapath || __dirname, 'plugins', PLUGIN_SHORT_NAME + '-data');
+  obj.dataDir = path.join((obj.meshServer && obj.meshServer.datapath) || __dirname, 'plugins', PLUGIN_SHORT_NAME + '-data');
   obj.configPath = path.join(__dirname, 'config.json');
   obj.schedulesPath = path.join(obj.dataDir, 'scheduler.json');
   obj.jobs = new Map();
@@ -33,6 +33,12 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   obj.schedulerTimer = null;
   obj.lastMinuteStamp = '';
   obj.exports = ['onWebUIStartupEnd', 'onDeviceRefreshEnd', 'chocoOpenTab', 'chocoHideTab'];
+
+  function logDebug(msg) {
+    if (obj.meshServer && typeof obj.meshServer.debug === 'function') {
+      obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' ' + msg);
+    }
+  }
 
   function ensureDataDir() {
     if (!fs.existsSync(obj.dataDir)) {
@@ -137,7 +143,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         await obj.meshServer.mailserver.sendMail(smtp.recipients.join(','), subject, bodyText, null);
         return;
       } catch (err) {
-        obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' native mailserver failed: ' + err.message);
+        logDebug('native mailserver failed: ' + err.message);
       }
     }
 
@@ -146,7 +152,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     try {
       nodemailer = require('nodemailer');
     } catch (err) {
-      obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' nodemailer not installed; skipping SMTP alert');
+      logDebug('nodemailer not installed; skipping SMTP alert');
       return;
     }
 
@@ -246,7 +252,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     if (failed.length > 0) {
       sendFailureEmail(job, failed).catch((err) => {
-        obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' email alert error: ' + err.message);
+        logDebug('email alert error: ' + err.message);
       });
     }
   }
@@ -333,7 +339,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
           triggeredBy: 'schedule:' + sched.name,
         });
       } catch (err) {
-        obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' schedule error: ' + err.message);
+        logDebug('schedule error: ' + err.message);
       }
     }
   }
@@ -364,8 +370,26 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   obj.server_startup = function () {
     ensureDataDir();
+    if (obj.parent && typeof obj.parent.registerPermissions === 'function') {
+      try {
+        obj.parent.registerPermissions(PLUGIN_SHORT_NAME, {
+          deploy: {
+            title: 'Deploy Chocolatey packages',
+            desc: 'Allow installing, upgrading, and uninstalling software on Windows endpoints.',
+            default: 'blocked',
+          },
+          schedules: {
+            title: 'Manage update schedules',
+            desc: 'Allow creating and modifying automated update schedules.',
+            default: 'blocked',
+          },
+        });
+      } catch (err) {
+        logDebug('registerPermissions skipped: ' + err.message);
+      }
+    }
     obj.schedulerTimer = setInterval(runSchedulerTick, 30000);
-    obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' v1.2.0 initialized');
+    logDebug('v1.2.0 initialized');
   };
 
   obj.handleAdminReq = function (req, res, user) {
@@ -391,6 +415,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     const rawNodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId.slice(0, 128) : '';
     const isEmbed = req.query.embed === '1';
     return res.render(obj.VIEWS + 'choco', {
+      layout: false,
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       preselectedNodeId: rawNodeId,
@@ -530,9 +555,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     // Locate an existing MeshCentral top-level navigation item to clone its exact theme styles
     var anchor =
+      document.getElementById('LeftMenuMyServer') ||
+      document.getElementById('LeftMenuMyEvents') ||
       document.querySelector('#MainLeft a[onclick*="go(4)"]') ||
       document.querySelector('#MainLeft a[onclick*="go(1)"]') ||
-      document.querySelector('#LeftMenuMyServer') ||
       document.querySelector('a[onclick*="go(4)"]');
 
     var navHost = anchor ? anchor.parentElement : null;
@@ -589,11 +615,15 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   obj.onDeviceRefreshEnd = function () {
     if (typeof pluginHandler === 'undefined' || typeof currentNode === 'undefined' || !currentNode) return;
-    if (typeof pluginHandler.registerPluginTab === 'function') {
-      pluginHandler.registerPluginTab({
-        tabTitle: 'Chocolatey',
-        tabId: 'plugin-choco-tab',
-      });
+    try {
+      if (typeof pluginHandler.registerPluginTab === 'function') {
+        pluginHandler.registerPluginTab({
+          tabTitle: 'Chocolatey',
+          tabId: 'plugin-choco-tab',
+        });
+      }
+    } catch (err) {
+      // Ignore if current MeshCentral view does not accept plugin tabs
     }
     var container = document.getElementById('plugin-choco-tab');
     if (!container) return;

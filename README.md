@@ -9,10 +9,10 @@ A production-ready MeshCentral plugin for remote Windows software deployment via
 In MeshCentral, open **My Server -> Plugins -> Add Plugin** and paste the plugin config URL:
 
 ```
-https://github.com/rob-infoglobe/chocomesh/raw/main/config.json
+https://raw.githubusercontent.com/rob-infoglobe/chocomesh/main/config.json
 ```
 
-> **Tip:** Because this repository also hosts the web preview console (`"type": "module"` in the root `package.json`), use the packaged `choco-meshcentral-plugin.zip` from the **GitHub Actions / Releases** tab (built by `.github/workflows/release-plugin.yml`) or copy only `config.json`, `choco.js`, `modules_meshcore/`, `views/`, `scheduler.json`, and `plugin/package.json` (renamed to `package.json`) into `meshcentral-data/plugins/choco/`.
+> **Tip:** Both `main.zip` (via MeshCentral's **Add Plugin** dialog) and the packaged `choco-meshcentral-plugin.zip` from **GitHub Actions / Releases** (built by `.github/workflows/release-plugin.yml`) load cleanly as CommonJS in MeshCentral.
 
 ## Where the Interface Appears in MeshCentral
 

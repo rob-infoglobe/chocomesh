@@ -21,6 +21,9 @@ export function generatePluginFiles(
       ? meta.bootstrapUrl
       : 'https://community.chocolatey.org/install.ps1';
   const repoUrl = (meta.homepage || 'https://github.com/rob-infoglobe/chocomesh').replace(/\/+$/, '');
+  const ghMatch = repoUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)$/);
+  const rawBaseUrl = ghMatch ? `https://raw.githubusercontent.com/${ghMatch[1]}/${ghMatch[2]}/main` : `${repoUrl}/raw/main`;
+  const apiBaseUrl = ghMatch ? `https://api.github.com/repos/${ghMatch[1]}/${ghMatch[2]}` : null;
 
   const configJson = JSON.stringify(
     {
@@ -31,14 +34,14 @@ export function generatePluginFiles(
       description: meta.description,
       hasAdminPanel: true,
       homepage: repoUrl,
-      changelogUrl: `${repoUrl}/blob/main/CHANGELOG.md`,
-      configUrl: `${repoUrl}/raw/main/config.json`,
+      changelogUrl: `${rawBaseUrl}/CHANGELOG.md`,
+      configUrl: `${rawBaseUrl}/config.json`,
       downloadUrl: `${repoUrl}/archive/main.zip`,
       repository: {
         type: 'git',
-        url: repoUrl,
+        url: `${repoUrl}.git`,
       },
-      versionHistoryUrl: `${repoUrl}/releases`,
+      versionHistoryUrl: apiBaseUrl ? `${apiBaseUrl}/tags` : `${rawBaseUrl}/config.json`,
       meshCentralCompat: '>=1.1.0',
       settings: {
         maxConcurrent: meta.maxConcurrent,
@@ -145,9 +148,9 @@ const PACKAGE_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   const obj = {};
   obj.parent = parent;
-  obj.meshServer = parent.parent;
+  obj.meshServer = (parent && parent.parent) || null;
   obj.VIEWS = __dirname + '/views/';
-  obj.dataDir = path.join(obj.meshServer.datapath || __dirname, 'plugins', PLUGIN_SHORT_NAME + '-data');
+  obj.dataDir = path.join((obj.meshServer && obj.meshServer.datapath) || __dirname, 'plugins', PLUGIN_SHORT_NAME + '-data');
   obj.configPath = path.join(__dirname, 'config.json');
   obj.schedulesPath = path.join(obj.dataDir, 'scheduler.json');
   obj.jobs = new Map();
@@ -155,6 +158,12 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   obj.schedulerTimer = null;
   obj.lastMinuteStamp = '';
   obj.exports = ['onWebUIStartupEnd', 'onDeviceRefreshEnd', 'chocoOpenTab', 'chocoHideTab'];
+
+  function logDebug(msg) {
+    if (obj.meshServer && typeof obj.meshServer.debug === 'function') {
+      obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' ' + msg);
+    }
+  }
 
   function ensureDataDir() {
     if (!fs.existsSync(obj.dataDir)) {
@@ -259,7 +268,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         await obj.meshServer.mailserver.sendMail(smtp.recipients.join(','), subject, bodyText, null);
         return;
       } catch (err) {
-        obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' native mailserver failed: ' + err.message);
+        logDebug('native mailserver failed: ' + err.message);
       }
     }
 
@@ -268,7 +277,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     try {
       nodemailer = require('nodemailer');
     } catch (err) {
-      obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' nodemailer not installed; skipping SMTP alert');
+      logDebug('nodemailer not installed; skipping SMTP alert');
       return;
     }
 
@@ -368,7 +377,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     if (failed.length > 0) {
       sendFailureEmail(job, failed).catch((err) => {
-        obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' email alert error: ' + err.message);
+        logDebug('email alert error: ' + err.message);
       });
     }
   }
@@ -455,7 +464,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
           triggeredBy: 'schedule:' + sched.name,
         });
       } catch (err) {
-        obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' schedule error: ' + err.message);
+        logDebug('schedule error: ' + err.message);
       }
     }
   }
@@ -486,8 +495,26 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   obj.server_startup = function () {
     ensureDataDir();
+    if (obj.parent && typeof obj.parent.registerPermissions === 'function') {
+      try {
+        obj.parent.registerPermissions(PLUGIN_SHORT_NAME, {
+          deploy: {
+            title: 'Deploy Chocolatey packages',
+            desc: 'Allow installing, upgrading, and uninstalling software on Windows endpoints.',
+            default: 'blocked',
+          },
+          schedules: {
+            title: 'Manage update schedules',
+            desc: 'Allow creating and modifying automated update schedules.',
+            default: 'blocked',
+          },
+        });
+      } catch (err) {
+        logDebug('registerPermissions skipped: ' + err.message);
+      }
+    }
     obj.schedulerTimer = setInterval(runSchedulerTick, 30000);
-    obj.meshServer.debug('plugin', PLUGIN_SHORT_NAME + ' v${meta.version} initialized');
+    logDebug('v${meta.version} initialized');
   };
 
   obj.handleAdminReq = function (req, res, user) {
@@ -513,6 +540,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     const rawNodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId.slice(0, 128) : '';
     const isEmbed = req.query.embed === '1';
     return res.render(obj.VIEWS + 'choco', {
+      layout: false,
       title: ${JSON.stringify(meta.name)},
       shortName: PLUGIN_SHORT_NAME,
       preselectedNodeId: rawNodeId,
@@ -652,9 +680,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     // Locate an existing MeshCentral top-level navigation item to clone its exact theme styles
     var anchor =
+      document.getElementById('LeftMenuMyServer') ||
+      document.getElementById('LeftMenuMyEvents') ||
       document.querySelector('#MainLeft a[onclick*="go(4)"]') ||
       document.querySelector('#MainLeft a[onclick*="go(1)"]') ||
-      document.querySelector('#LeftMenuMyServer') ||
       document.querySelector('a[onclick*="go(4)"]');
 
     var navHost = anchor ? anchor.parentElement : null;
@@ -711,11 +740,15 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   obj.onDeviceRefreshEnd = function () {
     if (typeof pluginHandler === 'undefined' || typeof currentNode === 'undefined' || !currentNode) return;
-    if (typeof pluginHandler.registerPluginTab === 'function') {
-      pluginHandler.registerPluginTab({
-        tabTitle: 'Chocolatey',
-        tabId: 'plugin-${shortName}-tab',
-      });
+    try {
+      if (typeof pluginHandler.registerPluginTab === 'function') {
+        pluginHandler.registerPluginTab({
+          tabTitle: 'Chocolatey',
+          tabId: 'plugin-${shortName}-tab',
+        });
+      }
+    } catch (err) {
+      // Ignore if current MeshCentral view does not accept plugin tabs
     }
     var container = document.getElementById('plugin-${shortName}-tab');
     if (!container) return;
@@ -989,10 +1022,10 @@ A production-ready MeshCentral plugin for remote Windows software deployment via
 In MeshCentral, open **My Server -> Plugins -> Add Plugin** and paste the plugin config URL:
 
 \`\`\`
-${repoUrl}/raw/main/config.json
+${rawBaseUrl}/config.json
 \`\`\`
 
-> **Tip:** Because this repository also hosts the web preview console (\`"type": "module"\` in the root \`package.json\`), use the packaged \`${shortName}-meshcentral-plugin.zip\` from the **GitHub Actions / Releases** tab (built by \`.github/workflows/release-plugin.yml\`) or copy only \`config.json\`, \`${shortName}.js\`, \`modules_meshcore/\`, \`views/\`, \`scheduler.json\`, and \`plugin/package.json\` (renamed to \`package.json\`) into \`meshcentral-data/plugins/${shortName}/\`.
+> **Tip:** Both \`main.zip\` (via MeshCentral's **Add Plugin** dialog) and the packaged \`${shortName}-meshcentral-plugin.zip\` from **GitHub Actions / Releases** (built by \`.github/workflows/release-plugin.yml\`) load cleanly as CommonJS in MeshCentral.
 
 ## Where the Interface Appears in MeshCentral
 

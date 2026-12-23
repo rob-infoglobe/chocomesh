@@ -6,14 +6,14 @@
   "description": "Remote Windows software deployment via Chocolatey with live log streaming, auto-bootstrap, bulk targeting, scheduled updates, and SMTP failure notifications.",
   "hasAdminPanel": true,
   "homepage": "https://github.com/rob-infoglobe/chocomesh",
-  "changelogUrl": "https://github.com/rob-infoglobe/chocomesh/blob/main/CHANGELOG.md",
-  "configUrl": "https://github.com/rob-infoglobe/chocomesh/raw/main/config.json",
+  "changelogUrl": "https://raw.githubusercontent.com/rob-infoglobe/chocomesh/main/CHANGELOG.md",
+  "configUrl": "https://raw.githubusercontent.com/rob-infoglobe/chocomesh/main/config.json",
   "downloadUrl": "https://github.com/rob-infoglobe/chocomesh/archive/main.zip",
   "repository": {
     "type": "git",
-    "url": "https://github.com/rob-infoglobe/chocomesh"
+    "url": "https://github.com/rob-infoglobe/chocomesh.git"
   },
-  "versionHistoryUrl": "https://github.com/rob-infoglobe/chocomesh/releases",
+  "versionHistoryUrl": "https://api.github.com/repos/rob-infoglobe/chocomesh/tags",
   "meshCentralCompat": ">=1.1.0",
   "settings": {
     "maxConcurrent": 5,
