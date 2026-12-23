@@ -542,79 +542,101 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   function parseChocoAtom(xml) {
     const entries = String(xml || '').match(/<entry>[\\s\\S]*?<\\/entry>/gi) || [];
     const results = [];
+    const seen = new Set();
     for (const entry of entries) {
-      const idMatch = entry.match(/<d:Id[^>]*>([\\s\\S]*?)<\\/d:Id>/i);
-      const id = idMatch ? decodeXmlEntities(idMatch[1].trim()) : '';
+      const dIdMatch = entry.match(/<d:Id[^>]*>([\\s\\S]*?)<\\/d:Id>/i);
+      const tIdMatch = entry.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);
+      const uIdMatch = entry.match(/<id[^>]*>[\\s\\S]*?Id='([^']+)'[\\s\\S]*?<\\/id>/i);
+      const id = decodeXmlEntities((dIdMatch ? dIdMatch[1] : tIdMatch ? tIdMatch[1] : uIdMatch ? uIdMatch[1] : '').trim());
       if (!id || !PACKAGE_ID_REGEX.test(id)) continue;
+      const key = id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
       const verMatch = entry.match(/<d:Version[^>]*>([\\s\\S]*?)<\\/d:Version>/i);
       const titleMatch = entry.match(/<d:Title[^>]*>([\\s\\S]*?)<\\/d:Title>/i);
-      const sumMatch = entry.match(/<d:Summary[^>]*>([\\s\\S]*?)<\\/d:Summary>/i);
+      const sumMatch = entry.match(/<summary[^>]*>([\\s\\S]*?)<\\/summary>/i)
+        || entry.match(/<d:Summary[^>]*>([\\s\\S]*?)<\\/d:Summary>/i)
+        || entry.match(/<d:Description[^>]*>([\\s\\S]*?)<\\/d:Description>/i);
+      const authMatch = entry.match(/<author>[\\s\\S]*?<name>([\\s\\S]*?)<\\/name>[\\s\\S]*?<\\/author>/i)
+        || entry.match(/<d:Authors[^>]*>([\\s\\S]*?)<\\/d:Authors>/i);
       const dlMatch = entry.match(/<d:DownloadCount[^>]*>([\\s\\S]*?)<\\/d:DownloadCount>/i);
+      const rawSum = sumMatch ? decodeXmlEntities(sumMatch[1].replace(/[#*_\`\\[\\]()]/g, ' ').replace(/\\s+/g, ' ').trim()).slice(0, 140) : '';
       results.push({
         id,
         title: titleMatch ? decodeXmlEntities(titleMatch[1].trim()) : id,
         version: verMatch ? decodeXmlEntities(verMatch[1].trim()) : 'latest',
-        summary: sumMatch ? decodeXmlEntities(sumMatch[1].replace(/\\s+/g, ' ').trim()).slice(0, 120) : 'Chocolatey package.',
+        summary: rawSum || 'Chocolatey community package.',
+        authors: authMatch ? decodeXmlEntities(authMatch[1].trim()) : 'Community Maintainer',
         downloads: dlMatch ? (parseInt(dlMatch[1], 10) || 0) : 0,
       });
     }
     return results;
   }
 
+  function rankChocoResults(packages, query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return packages.sort((a, b) => b.downloads - a.downloads);
+    function score(pkg) {
+      const id = pkg.id.toLowerCase();
+      const title = pkg.title.toLowerCase();
+      if (id === q) return 4;
+      if (id.indexOf(q) === 0) return 3;
+      if (id.indexOf(q) >= 0 || title.indexOf(q) >= 0) return 2;
+      return 1;
+    }
+    return packages.slice().sort((a, b) => (score(b) - score(a)) || (b.downloads - a.downloads));
+  }
+
   const FALLBACK_CATALOG = [
-    { id: 'googlechrome', title: 'Google Chrome', version: '131.0.6778', summary: 'Enterprise web browser with automatic updates.', downloads: 184200000 },
-    { id: 'firefox', title: 'Mozilla Firefox', version: '133.0.3', summary: 'Open-source web browser with GPO support.', downloads: 94100000 },
-    { id: '7zip', title: '7-Zip', version: '24.9.0', summary: 'Lightweight file archiver for 7z, ZIP, TAR, ISO.', downloads: 162400000 },
-    { id: 'vscode', title: 'Visual Studio Code', version: '1.96.2', summary: 'Extensible code editor with Git and debugging.', downloads: 118500000 },
-    { id: 'git', title: 'Git for Windows', version: '2.47.1', summary: 'Distributed version control and Git Bash.', downloads: 141900000 },
-    { id: 'notepadplusplus', title: 'Notepad++', version: '8.7.5', summary: 'Fast source code and plain-text editor.', downloads: 129300000 },
-    { id: 'vlc', title: 'VLC Media Player', version: '3.0.21', summary: 'Multimedia player for audio and video formats.', downloads: 108700000 },
-    { id: 'adobereader', title: 'Adobe Acrobat Reader DC', version: '24.005', summary: 'PDF viewer with annotation and signatures.', downloads: 135600000 },
-    { id: 'python3', title: 'Python 3', version: '3.13.1', summary: 'Python programming runtime and pip manager.', downloads: 112400000 },
-    { id: 'nodejs-lts', title: 'Node.js LTS', version: '22.12.0', summary: 'Long-term support JavaScript runtime and npm.', downloads: 86500000 },
-    { id: 'putty', title: 'PuTTY', version: '0.82.0', summary: 'SSH, Telnet, and serial console client.', downloads: 61500000 },
-    { id: 'sysinternals', title: 'Sysinternals Suite', version: '2024.12', summary: 'Microsoft troubleshooting utilities suite.', downloads: 29400000 },
+    { id: 'googlechrome', title: 'Google Chrome', version: '131.0.6778', summary: 'Enterprise web browser with automatic updates.', authors: 'Google LLC', downloads: 184200000 },
+    { id: 'firefox', title: 'Mozilla Firefox', version: '133.0.3', summary: 'Open-source web browser with GPO support.', authors: 'Mozilla', downloads: 94100000 },
+    { id: '7zip', title: '7-Zip', version: '24.9.0', summary: 'Lightweight file archiver for 7z, ZIP, TAR, ISO.', authors: 'Igor Pavlov', downloads: 162400000 },
+    { id: 'vscode', title: 'Visual Studio Code', version: '1.96.2', summary: 'Extensible code editor with Git and debugging.', authors: 'Microsoft', downloads: 118500000 },
+    { id: 'git', title: 'Git for Windows', version: '2.47.1', summary: 'Distributed version control and Git Bash.', authors: 'Git Community', downloads: 141900000 },
+    { id: 'notepadplusplus', title: 'Notepad++', version: '8.7.5', summary: 'Fast source code and plain-text editor.', authors: 'Don Ho', downloads: 129300000 },
+    { id: 'vlc', title: 'VLC Media Player', version: '3.0.21', summary: 'Multimedia player for audio and video formats.', authors: 'VideoLAN', downloads: 108700000 },
+    { id: 'adobereader', title: 'Adobe Acrobat Reader DC', version: '24.005', summary: 'PDF viewer with annotation and signatures.', authors: 'Adobe', downloads: 135600000 },
+    { id: 'python3', title: 'Python 3', version: '3.13.1', summary: 'Python programming runtime and pip manager.', authors: 'Python Foundation', downloads: 112400000 },
+    { id: 'nodejs-lts', title: 'Node.js LTS', version: '22.12.0', summary: 'Long-term support JavaScript runtime and npm.', authors: 'OpenJS Foundation', downloads: 86500000 },
+    { id: 'putty', title: 'PuTTY', version: '0.82.0', summary: 'SSH, Telnet, and serial console client.', authors: 'Simon Tatham', downloads: 61500000 },
+    { id: 'sysinternals', title: 'Sysinternals Suite', version: '2024.12', summary: 'Microsoft troubleshooting utilities suite.', authors: 'Microsoft', downloads: 29400000 },
   ];
 
   function searchChocolateyJson(query, res) {
     const clean = String(query || '').trim().slice(0, 80);
-    if (clean.length < 2) {
-      return res.json({ source: 'catalog', packages: FALLBACK_CATALOG });
+    const safeTerm = clean.replace(/'/g, "''");
+    const url = clean.length >= 1
+      ? 'https://community.chocolatey.org/api/v2/Search()?searchTerm=' + encodeURIComponent("'" + safeTerm + "'") + "&includePrerelease=false&targetFramework=''&\$filter=IsLatestVersion&\$orderby=" + encodeURIComponent('DownloadCount desc') + '&\$top=40'
+      : 'https://community.chocolatey.org/api/v2/Packages()?\$filter=IsLatestVersion&\$orderby=' + encodeURIComponent('DownloadCount desc') + '&\$top=24';
+
+    function sendFallback(reason) {
+      const q = clean.toLowerCase();
+      res.json({
+        source: 'catalog',
+        error: reason || 'Unable to reach community.chocolatey.org',
+        packages: !q
+          ? FALLBACK_CATALOG
+          : FALLBACK_CATALOG.filter((p) => p.id.indexOf(q) >= 0 || p.title.toLowerCase().indexOf(q) >= 0),
+      });
     }
-    const safeFilter = clean.replace(/'/g, "''").toLowerCase();
-    const params = new URLSearchParams({
-      $filter: "IsLatestVersion eq true and contains(tolower(Id),'" + safeFilter + "')",
-      $orderby: 'DownloadCount desc',
-      $top: '20',
-    });
-    const url = 'https://community.chocolatey.org/api/v2/Packages()?' + params.toString();
-    const req = https.get(url, { timeout: 6000 }, (apiRes) => {
+
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/${meta.version}' } }, (apiRes) => {
+      if (apiRes.statusCode !== 200) {
+        apiRes.resume();
+        return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
+      }
       let body = '';
       apiRes.on('data', (chunk) => { body += chunk; });
       apiRes.on('end', () => {
-        const parsed = parseChocoAtom(body);
-        if (parsed.length > 0) return res.json({ source: 'live', packages: parsed });
-        const q = clean.toLowerCase();
-        return res.json({
-          source: 'catalog',
-          packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
-        });
+        const parsed = rankChocoResults(parseChocoAtom(body), clean).slice(0, 24);
+        return res.json({ source: 'live', query: clean, packages: parsed });
       });
     });
-    req.on('error', () => {
-      const q = clean.toLowerCase();
-      res.json({
-        source: 'catalog',
-        packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
-      });
-    });
+    req.on('error', () => sendFallback('Unable to reach community.chocolatey.org'));
     req.on('timeout', () => {
       req.destroy();
-      const q = clean.toLowerCase();
-      res.json({
-        source: 'catalog',
-        packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
-      });
+      sendFallback('Chocolatey search timed out');
     });
   }
 
@@ -1442,13 +1464,22 @@ module.exports = { consoleaction };
       btn.textContent = btn.disabled ? 'Select packages and devices to deploy' : ('Run ' + verb + ' (' + pc + ' pkg -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')');
     }
 
+    function fmtDownloads(n) {
+      if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M downloads';
+      if (n >= 1000) return Math.round(n / 1000) + 'K downloads';
+      return n > 0 ? n + ' downloads' : '';
+    }
+
     function renderPackages() {
       const list = document.getElementById('pkgList');
       list.textContent = '';
       if (!catalog.length) {
         const empty = document.createElement('div');
         empty.className = 'card-bd muted';
-        empty.textContent = 'No matching packages. Enter a custom ID above to add it directly.';
+        const q = document.getElementById('pkgSearch').value.trim();
+        empty.textContent = q
+          ? 'No live Chocolatey packages matched "' + q + '". Enter a custom ID above to add it directly.'
+          : 'No matching packages. Enter a custom ID above to add it directly.';
         list.appendChild(empty);
         return;
       }
@@ -1461,6 +1492,7 @@ module.exports = { consoleaction };
         cb.checked = isSel;
         cb.style.marginTop = '3px';
         const body = document.createElement('div');
+        body.style.flex = '1';
         const top = document.createElement('div');
         const t = document.createElement('span');
         t.className = 'item-title';
@@ -1473,8 +1505,16 @@ module.exports = { consoleaction };
         const sub = document.createElement('div');
         sub.className = 'item-sub';
         sub.textContent = pkg.summary;
+        const meta = document.createElement('div');
+        meta.className = 'item-sub';
+        const metaParts = [];
+        if (pkg.authors) metaParts.push(pkg.authors);
+        const dlLabel = fmtDownloads(pkg.downloads || 0);
+        if (dlLabel) metaParts.push(dlLabel);
+        meta.textContent = metaParts.join(' · ');
         body.appendChild(top);
         body.appendChild(sub);
+        if (meta.textContent) body.appendChild(meta);
         row.appendChild(cb);
         row.appendChild(body);
         row.addEventListener('click', (e) => {
@@ -1488,14 +1528,20 @@ module.exports = { consoleaction };
     }
 
     async function loadPackages(query) {
+      const feedLabel = document.getElementById('pkgFeedLabel');
+      feedLabel.textContent = 'Searching Chocolatey...';
       try {
         const res = await fetch(apiUrl('search') + '&q=' + encodeURIComponent(query || ''));
         const data = await res.json();
         catalog = Array.isArray(data.packages) ? data.packages : [];
-        document.getElementById('pkgFeedLabel').textContent = data.source === 'live' ? 'Live Chocolatey feed' : 'Popular catalog';
+        feedLabel.textContent = data.source === 'live'
+          ? 'Live · community.chocolatey.org'
+          : 'Offline catalog fallback';
+        feedLabel.style.color = data.source === 'live' ? '#15803d' : '#b45309';
         renderPackages();
       } catch (err) {
-        document.getElementById('pkgFeedLabel').textContent = 'Unavailable';
+        feedLabel.textContent = 'Unavailable';
+        feedLabel.style.color = '#b91c1c';
       }
     }
 

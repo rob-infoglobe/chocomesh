@@ -2,6 +2,12 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.1 — 2026-12-22
+
+- Fixed live package search against `community.chocolatey.org` by switching from OData v4 `contains()` (which returned HTTP 400) to OData v2 `Search()` and `Packages()` endpoints.
+- Updated Atom XML parsing to read `<title>`, `<summary>`, and `<author><name>` fields returned by Chocolatey's live search feed and added exact/prefix relevance ranking.
+- Updated both the web console and MeshCentral plugin UI to show live feed status, authors, download counts, and accurate empty-result messaging instead of silently masking searches with offline catalog items.
+
 ## 1.3.0 — 2026-12-22
 
 - Replaced the minimal placeholder `views/choco.handlebars` with the full 4-tab ChocoMesh UI (Packages & Deploy, Live Logs, Update Schedules, Email Alerts).

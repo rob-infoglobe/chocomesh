@@ -60,6 +60,7 @@ export function PackagesView({
   const [category, setCategory] = useState<string>('All');
   const [packages, setPackages] = useState<ChocoPackage[]>(CURATED_PACKAGES);
   const [feedSource, setFeedSource] = useState<'live' | 'catalog'>('catalog');
+  const [feedError, setFeedError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [action, setAction] = useState<'install' | 'upgrade' | 'uninstall'>('install');
   const [groupFilter, setGroupFilter] = useState<string>('All Groups');
@@ -79,8 +80,9 @@ export function PackagesView({
         if (!res.ok) throw new Error('Search failed');
         const data = await res.json();
         if (!cancelled) {
-          setPackages(Array.isArray(data.packages) ? data.packages : CURATED_PACKAGES);
+          setPackages(Array.isArray(data.packages) ? data.packages : []);
           setFeedSource(data.source === 'live' ? 'live' : 'catalog');
+          setFeedError(typeof data.error === 'string' ? data.error : null);
         }
       } catch {
         if (!cancelled) {
@@ -96,6 +98,7 @@ export function PackagesView({
             })
           );
           setFeedSource('catalog');
+          setFeedError('Unable to reach community.chocolatey.org');
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -168,8 +171,14 @@ export function PackagesView({
             <strong className="font-semibold text-amber-700">{missingChocoCount}</strong> need Chocolatey
           </span>
           <span aria-hidden="true" className="text-slate-300">·</span>
-          <span>
-            {feedSource === 'live' ? 'Live Chocolatey feed' : 'Curated catalog'}
+          <span className={feedSource === 'live' ? 'text-emerald-700 font-medium' : feedError ? 'text-amber-700 font-medium' : ''}>
+            {loading
+              ? 'Searching Chocolatey...'
+              : feedSource === 'live'
+                ? 'Live · community.chocolatey.org'
+                : feedError
+                  ? 'Offline catalog fallback'
+                  : 'Curated catalog'}
           </span>
         </div>
       </div>
@@ -188,6 +197,9 @@ export function PackagesView({
                   placeholder="Search Chocolatey packages (e.g. chrome, vscode, 7zip)"
                   className="w-full h-10 pl-9 pr-9 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none"
                 />
+                {loading && (
+                  <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin absolute right-8 top-1/2 -translate-y-1/2 pointer-events-none" />
+                )}
                 {searchQuery && (
                   <button
                     type="button"
@@ -272,7 +284,9 @@ export function PackagesView({
                   <tr>
                     <td colSpan={4} className="px-6 py-12 text-center">
                       <p className="text-sm font-medium text-slate-900">
-                        No matching packages found
+                        {feedSource === 'live' && searchQuery.trim()
+                          ? `No live packages matched "${searchQuery.trim()}"`
+                          : 'No matching packages found'}
                       </p>
                       <p className="text-xs text-slate-500 mt-1">
                         Try another search term or add any Chocolatey package ID directly above.

@@ -55,15 +55,37 @@ function extractXmlTag(block: string, tag: string): string {
 function parseChocolateyAtom(xml: string): ChocoPackage[] {
   const entries = xml.match(/<entry>[\s\S]*?<\/entry>/gi) || [];
   const parsed: ChocoPackage[] = [];
+  const seen = new Set<string>();
 
   for (const entry of entries) {
-    const id = extractXmlTag(entry, 'd:Id') || extractXmlTag(entry, 'title');
+    let id = extractXmlTag(entry, 'd:Id') || extractXmlTag(entry, 'title');
+    if (!id) {
+      const idUrl = extractXmlTag(entry, 'id');
+      const m = idUrl.match(/Id='([^']+)'/i);
+      if (m) id = m[1].trim();
+    }
     if (!id || !PACKAGE_ID_REGEX.test(id)) continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
     const version = extractXmlTag(entry, 'd:Version') || 'latest';
     const title = extractXmlTag(entry, 'd:Title') || id;
-    const summaryRaw = extractXmlTag(entry, 'd:Summary') || extractXmlTag(entry, 'd:Description');
-    const summary = summaryRaw.replace(/\s+/g, ' ').slice(0, 140) || 'Chocolatey community package.';
-    const authors = extractXmlTag(entry, 'd:Authors') || 'Community Maintainer';
+    const summaryRaw =
+      extractXmlTag(entry, 'summary') ||
+      extractXmlTag(entry, 'd:Summary') ||
+      extractXmlTag(entry, 'd:Description');
+    const summary =
+      summaryRaw
+        .replace(/[#*_`[\]()]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140) || 'Chocolatey community package.';
+    const authorBlock = entry.match(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/i);
+    const authors =
+      (authorBlock ? decodeXmlEntities(authorBlock[1].trim()) : '') ||
+      extractXmlTag(entry, 'd:Authors') ||
+      'Community Maintainer';
     const downloadsRaw = extractXmlTag(entry, 'd:DownloadCount');
     const downloads = Number.parseInt(downloadsRaw, 10) || 0;
     const projectUrl = extractXmlTag(entry, 'd:ProjectUrl');
@@ -82,6 +104,26 @@ function parseChocolateyAtom(xml: string): ChocoPackage[] {
   }
 
   return parsed;
+}
+
+function rankChocolateyResults(packages: ChocoPackage[], query: string): ChocoPackage[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return packages.sort((a, b) => b.downloads - a.downloads);
+
+  const score = (pkg: ChocoPackage): number => {
+    const id = pkg.id.toLowerCase();
+    const title = pkg.title.toLowerCase();
+    if (id === q) return 4;
+    if (id.startsWith(q)) return 3;
+    if (id.includes(q) || title.includes(q)) return 2;
+    return 1;
+  };
+
+  return [...packages].sort((a, b) => {
+    const diff = score(b) - score(a);
+    if (diff !== 0) return diff;
+    return b.downloads - a.downloads;
+  });
 }
 
 function sendSse(record: ActiveJobRecord, event: string, data: unknown): void {
@@ -395,49 +437,55 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
 
-  // Live proxy to Chocolatey OData v2 API with safe curated fallback
+  // Live proxy to Chocolatey community OData v2 API
   app.get('/api/choco/search', async (req: Request, res: Response) => {
     const rawQuery = String(req.query.q || '').trim().slice(0, 80);
     const category = String(req.query.category || 'All').trim();
+    const shouldQueryLive = rawQuery.length >= 1 || category === 'All';
 
-    if (rawQuery.length >= 2) {
-      const sanitized = rawQuery.replace(/'/g, "''").toLowerCase();
-      const params = new URLSearchParams({
-        $filter: `IsLatestVersion eq true and contains(tolower(Id),'${sanitized}')`,
-        $orderby: 'DownloadCount desc',
-        $top: '24',
-      });
-      const url = `https://community.chocolatey.org/api/v2/Packages()?${params.toString()}`;
+    if (shouldQueryLive) {
+      const sanitized = rawQuery.replace(/'/g, "''");
+      const url = rawQuery.length >= 1
+        ? `https://community.chocolatey.org/api/v2/Search()?searchTerm=${encodeURIComponent(`'${sanitized}'`)}&includePrerelease=false&targetFramework=''&$filter=IsLatestVersion&$orderby=${encodeURIComponent('DownloadCount desc')}&$top=40`
+        : `https://community.chocolatey.org/api/v2/Packages()?$filter=IsLatestVersion&$orderby=${encodeURIComponent('DownloadCount desc')}&$top=24`;
 
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
+      const timeout = setTimeout(() => controller.abort(), 8000);
       try {
-        const upstream = await fetch(url, { signal: controller.signal });
+        const upstream = await fetch(url, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'ChocoMesh/1.3.1' },
+        });
         clearTimeout(timeout);
         if (upstream.ok) {
           const xml = await upstream.text();
-          const packages = parseChocolateyAtom(xml);
-          if (packages.length > 0) {
-            return res.json({ source: 'live', packages });
-          }
+          const parsed = parseChocolateyAtom(xml);
+          const packages = rankChocolateyResults(parsed, rawQuery).slice(0, 24);
+          return res.json({ source: 'live', query: rawQuery, packages });
         }
       } catch {
         clearTimeout(timeout);
       }
+
+      // Network failure or non-200 fallback to curated catalog
+      const q = rawQuery.toLowerCase();
+      const fallback = CURATED_PACKAGES.filter((pkg) => {
+        if (!q) return true;
+        return (
+          pkg.id.toLowerCase().includes(q) ||
+          pkg.title.toLowerCase().includes(q) ||
+          pkg.summary.toLowerCase().includes(q) ||
+          pkg.authors.toLowerCase().includes(q)
+        );
+      });
+      return res.json({
+        source: 'catalog',
+        error: 'Unable to reach community.chocolatey.org',
+        packages: fallback,
+      });
     }
 
-    const q = rawQuery.toLowerCase();
-    const filtered = CURATED_PACKAGES.filter((pkg) => {
-      const matchesCategory = category === 'All' || pkg.category === category;
-      const matchesQuery =
-        !q ||
-        pkg.id.toLowerCase().includes(q) ||
-        pkg.title.toLowerCase().includes(q) ||
-        pkg.summary.toLowerCase().includes(q) ||
-        pkg.authors.toLowerCase().includes(q);
-      return matchesCategory && matchesQuery;
-    });
-
+    const filtered = CURATED_PACKAGES.filter((pkg) => pkg.category === category);
     return res.json({ source: 'catalog', packages: filtered });
   });
 

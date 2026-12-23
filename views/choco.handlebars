@@ -221,13 +221,22 @@
       btn.textContent = btn.disabled ? 'Select packages and devices to deploy' : ('Run ' + verb + ' (' + pc + ' pkg -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')');
     }
 
+    function fmtDownloads(n) {
+      if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M downloads';
+      if (n >= 1000) return Math.round(n / 1000) + 'K downloads';
+      return n > 0 ? n + ' downloads' : '';
+    }
+
     function renderPackages() {
       const list = document.getElementById('pkgList');
       list.textContent = '';
       if (!catalog.length) {
         const empty = document.createElement('div');
         empty.className = 'card-bd muted';
-        empty.textContent = 'No matching packages. Enter a custom ID above to add it directly.';
+        const q = document.getElementById('pkgSearch').value.trim();
+        empty.textContent = q
+          ? 'No live Chocolatey packages matched "' + q + '". Enter a custom ID above to add it directly.'
+          : 'No matching packages. Enter a custom ID above to add it directly.';
         list.appendChild(empty);
         return;
       }
@@ -240,6 +249,7 @@
         cb.checked = isSel;
         cb.style.marginTop = '3px';
         const body = document.createElement('div');
+        body.style.flex = '1';
         const top = document.createElement('div');
         const t = document.createElement('span');
         t.className = 'item-title';
@@ -252,8 +262,16 @@
         const sub = document.createElement('div');
         sub.className = 'item-sub';
         sub.textContent = pkg.summary;
+        const meta = document.createElement('div');
+        meta.className = 'item-sub';
+        const metaParts = [];
+        if (pkg.authors) metaParts.push(pkg.authors);
+        const dlLabel = fmtDownloads(pkg.downloads || 0);
+        if (dlLabel) metaParts.push(dlLabel);
+        meta.textContent = metaParts.join(' · ');
         body.appendChild(top);
         body.appendChild(sub);
+        if (meta.textContent) body.appendChild(meta);
         row.appendChild(cb);
         row.appendChild(body);
         row.addEventListener('click', (e) => {
@@ -267,14 +285,20 @@
     }
 
     async function loadPackages(query) {
+      const feedLabel = document.getElementById('pkgFeedLabel');
+      feedLabel.textContent = 'Searching Chocolatey...';
       try {
         const res = await fetch(apiUrl('search') + '&q=' + encodeURIComponent(query || ''));
         const data = await res.json();
         catalog = Array.isArray(data.packages) ? data.packages : [];
-        document.getElementById('pkgFeedLabel').textContent = data.source === 'live' ? 'Live Chocolatey feed' : 'Popular catalog';
+        feedLabel.textContent = data.source === 'live'
+          ? 'Live · community.chocolatey.org'
+          : 'Offline catalog fallback';
+        feedLabel.style.color = data.source === 'live' ? '#15803d' : '#b45309';
         renderPackages();
       } catch (err) {
-        document.getElementById('pkgFeedLabel').textContent = 'Unavailable';
+        feedLabel.textContent = 'Unavailable';
+        feedLabel.style.color = '#b91c1c';
       }
     }
 
