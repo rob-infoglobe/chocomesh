@@ -2,6 +2,12 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.2.1 — 2026-12-22
+
+- Replaced the left-rail link text with a pure centered 24×24 SVG package icon (tooltip: `Chocolatey Software Deploy`) so it fits cleanly in MeshCentral's narrow sidebar.
+- Fixed the JavaScript unsigned `siteadmin` check (`>>> 0`) and added a session user fallback resolver in `handleAdminReq` / `handleAdminPostReq` so site administrators no longer receive `403 Forbidden`.
+- Added safe `registerPermissions` support so the MeshCentral plugin permissions modal loads reliably.
+
 ## 1.2.0 — 2026-12-22
 
 - Added full MeshCentral plugin bundle directly at the repository root (`config.json`, `choco.js`, `modules_meshcore/choco.js`, `views/choco.handlebars`, `scheduler.json`, `README.md`).

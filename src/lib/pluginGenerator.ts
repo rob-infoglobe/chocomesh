@@ -202,6 +202,14 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     );
   }
 
+  function resolveUser(req, user) {
+    if (user) return user;
+    if (req && req.session && req.session.userid && obj.meshServer && obj.meshServer.webserver && obj.meshServer.webserver.users) {
+      return obj.meshServer.webserver.users[req.session.userid] || null;
+    }
+    return null;
+  }
+
   function hasAdminAccess(user) {
     if (!user) return false;
     var sa = (user.siteadmin || 0) >>> 0;
@@ -519,7 +527,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   };
 
   obj.handleAdminReq = function (req, res, user) {
-    if (!hasAdminAccess(user)) return res.status(403).send('Forbidden');
+    var activeUser = resolveUser(req, user);
+    if (!hasAdminAccess(activeUser)) return res.status(403).send('Forbidden');
     const view = req.query.view || 'main';
     if (view === 'stream') {
       res.writeHead(200, {
@@ -551,7 +560,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   };
 
   obj.handleAdminPostReq = function (req, res, user) {
-    if (!hasAdminAccess(user)) return res.status(403).json({ error: 'Forbidden' });
+    var activeUser = resolveUser(req, user);
+    if (!hasAdminAccess(activeUser)) return res.status(403).json({ error: 'Forbidden' });
     const body = req.body || {};
 
     if (body.action === 'deploy') {
@@ -561,7 +571,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
           nodeIds: body.nodeIds,
           packages: body.packages,
           options: body.options,
-          triggeredBy: user.name || user._id,
+          triggeredBy: activeUser.name || activeUser._id,
         });
         return res.json({ ok: true, job });
       } catch (err) {
@@ -698,37 +708,30 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       btn.title = 'Chocolatey Software Deploy';
       btn.setAttribute('aria-label', 'Chocolatey Software Deploy');
       btn.style.display = 'flex';
-      btn.style.flexDirection = 'column';
       btn.style.alignItems = 'center';
       btn.style.justifyContent = 'center';
       btn.style.width = '100%';
-      btn.style.height = 'auto';
-      btn.style.flex = '0 0 auto';
-      btn.style.margin = '4px 0 0 0';
-      btn.style.padding = '8px 2px';
-      btn.style.gap = '3px';
+      btn.style.height = '44px';
+      btn.style.flex = '0 0 44px';
+      btn.style.margin = '4px 0';
+      btn.style.padding = '0';
       btn.style.background = 'transparent';
       btn.style.border = '0';
       btn.style.borderRadius = '4px';
-      btn.style.color = '#e2e8f0';
+      btn.style.color = '#ffffff';
       btn.style.cursor = 'pointer';
       btn.style.boxSizing = 'border-box';
-      btn.style.fontFamily = 'system-ui, -apple-system, sans-serif';
-      btn.style.fontSize = '10px';
-      btn.style.lineHeight = '1.1';
-      btn.style.fontWeight = '500';
-      btn.style.textAlign = 'center';
-      btn.style.overflow = 'hidden';
+      btn.style.lineHeight = '0';
+      btn.style.fontSize = '0';
 
       var svgNS = 'http://www.w3.org/2000/svg';
       var icon = document.createElementNS(svgNS, 'svg');
-      icon.setAttribute('width', '22');
-      icon.setAttribute('height', '22');
+      icon.setAttribute('width', '24');
+      icon.setAttribute('height', '24');
       icon.setAttribute('viewBox', '0 0 24 24');
       icon.setAttribute('fill', 'none');
       icon.setAttribute('aria-hidden', 'true');
       icon.style.display = 'block';
-      icon.style.flexShrink = '0';
 
       var hex = document.createElementNS(svgNS, 'path');
       hex.setAttribute('d', 'M12 3L20 7.5V16.5L12 21L4 16.5V7.5L12 3Z');
@@ -744,19 +747,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
       icon.appendChild(hex);
       icon.appendChild(inner);
-
-      var label = document.createElement('span');
-      label.textContent = 'Choco';
-      label.style.display = 'block';
-      label.style.maxWidth = '100%';
-      label.style.fontSize = '10px';
-      label.style.lineHeight = '1.1';
-      label.style.whiteSpace = 'nowrap';
-      label.style.overflow = 'hidden';
-      label.style.textOverflow = 'ellipsis';
-
       btn.appendChild(icon);
-      btn.appendChild(label);
 
       btn.onmouseenter = function () {
         if (btn.getAttribute('aria-current') !== 'page') {
