@@ -1,6 +1,6 @@
 # Chocolatey Software Deploy (MeshCentral Plugin)
 
-Version: `1.2.1` · Plugin Key: `choco` · Repository: [https://github.com/rob-infoglobe/chocomesh](https://github.com/rob-infoglobe/chocomesh)
+Version: `1.3.0` · Plugin Key: `choco` · Repository: [https://github.com/rob-infoglobe/chocomesh](https://github.com/rob-infoglobe/chocomesh)
 
 A production-ready MeshCentral plugin for remote Windows software deployment via Chocolatey with live log streaming, automated Chocolatey bootstrapping, bulk multi-machine targeting, scheduled updates, and email alerts for failed installations.
 
@@ -70,4 +70,3 @@ https://raw.githubusercontent.com/rob-infoglobe/chocomesh/main/config.json
 - Commands invoke `spawn(chocoPath, args, { shell: false })` to avoid shell injection.
 - Admin permissions are checked server-side on every GET and POST request.
 - SMTP passwords are read exclusively from `process.env.CHOCOMESH_SMTP_PASS`.
-

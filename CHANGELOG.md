@@ -2,6 +2,12 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.0 — 2026-12-22
+
+- Replaced the minimal placeholder `views/choco.handlebars` with the full 4-tab ChocoMesh UI (Packages & Deploy, Live Logs, Update Schedules, Email Alerts).
+- Added live MeshCentral device discovery (`view=nodes`), parsed JSON Chocolatey search (`view=search`), active job list (`view=jobs`), and SMTP settings/test email handlers inside `choco.js`.
+- Matched MeshCentral's native selected left-rail tab style (light slate square background with deep blue icon) and temporarily cleared competing active rail highlights while Chocolatey is open.
+
 ## 1.2.1 — 2026-12-22
 
 - Replaced the left-rail link text with a pure centered 24×24 SVG package icon (tooltip: `Chocolatey Software Deploy`) so it fits cleanly in MeshCentral's narrow sidebar.

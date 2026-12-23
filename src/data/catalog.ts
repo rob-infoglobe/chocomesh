@@ -427,7 +427,7 @@ export const DEFAULT_SMTP_CONFIG: SmtpConfig = {
 export const DEFAULT_PLUGIN_META: PluginMetadataConfig = {
   name: 'Chocolatey Software Deploy',
   shortName: 'choco',
-  version: '1.2.1',
+  version: '1.3.0',
   author: 'rob-infoglobe',
   description:
     'Remote Windows software deployment via Chocolatey with live log streaming, auto-bootstrap, bulk targeting, scheduled updates, and SMTP failure notifications.',

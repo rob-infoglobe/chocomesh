@@ -238,12 +238,15 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   }
 
   // Send failure notification email via nodemailer or MeshCentral's native mailserver
-  async function sendFailureEmail(job, failedMachines) {
+  async function sendFailureEmail(job, failedMachines, forceSend) {
     const settings = loadSettings();
     const smtp = settings.smtp || {};
-    if (!smtp.enabled) return;
-    if (!Array.isArray(smtp.recipients) || smtp.recipients.length === 0) return;
-    if (failedMachines.length < (smtp.minFailedMachines || 1)) return;
+    if (!forceSend && !smtp.enabled) return;
+    if (!Array.isArray(smtp.recipients) || smtp.recipients.length === 0) {
+      if (forceSend) throw new Error('Add at least one recipient email address.');
+      return;
+    }
+    if (!forceSend && failedMachines.length < (smtp.minFailedMachines || 1)) return;
 
     const tailCount = Math.max(5, Math.min(200, smtp.includeLogTailLines || 25));
     const subject =
@@ -287,6 +290,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       nodemailer = require('nodemailer');
     } catch (err) {
       logDebug('nodemailer not installed; skipping SMTP alert');
+      if (forceSend) throw new Error('nodemailer is not installed in the plugin directory (run npm install --production).');
       return;
     }
 
@@ -478,30 +482,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     }
   }
 
-  // Proxy live searches strictly to community.chocolatey.org OData API
-  function searchChocolatey(query, res) {
-    const clean = String(query || '').replace(/'/g, "''").slice(0, 80);
-    const params = new URLSearchParams({
-      $filter: "IsLatestVersion eq true and contains(tolower(Id),'" + clean.toLowerCase() + "')",
-      $orderby: 'DownloadCount desc',
-      $top: '20',
-    });
-    const url = 'https://community.chocolatey.org/api/v2/Packages()?' + params.toString();
-
-    const req = https.get(url, { timeout: 8000 }, (apiRes) => {
-      let body = '';
-      apiRes.on('data', (chunk) => { body += chunk; });
-      apiRes.on('end', () => {
-        res.status(200).type('application/atom+xml').send(body);
-      });
-    });
-    req.on('error', () => res.status(502).json({ error: 'Unable to reach Chocolatey feed' }));
-    req.on('timeout', () => {
-      req.destroy();
-      res.status(504).json({ error: 'Chocolatey search timed out' });
-    });
-  }
-
   obj.server_startup = function () {
     ensureDataDir();
     if (obj.parent && typeof obj.parent.registerPermissions === 'function') {
@@ -522,9 +502,158 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         logDebug('registerPermissions skipped: ' + err.message);
       }
     }
+    if (obj.schedulerTimer) clearInterval(obj.schedulerTimer);
     obj.schedulerTimer = setInterval(runSchedulerTick, 30000);
     logDebug('v${meta.version} initialized');
   };
+
+  function saveSmtpSettings(smtpInput) {
+    try {
+      const full = JSON.parse(fs.readFileSync(obj.configPath, 'utf8'));
+      full.settings = full.settings || {};
+      full.settings.smtp = Object.assign({}, full.settings.smtp || {}, {
+        enabled: Boolean(smtpInput.enabled),
+        useMeshCentralMail: Boolean(smtpInput.useMeshCentralMail),
+        host: String(smtpInput.host || '').slice(0, 128),
+        port: Math.max(1, Math.min(65535, Number(smtpInput.port) || 587)),
+        secure: smtpInput.secureMode === 'tls',
+        requireTLS: smtpInput.secureMode === 'starttls',
+        username: String(smtpInput.username || '').slice(0, 128),
+        passwordEnvVar: String(smtpInput.passwordEnvVar || 'CHOCOMESH_SMTP_PASS').replace(/[^A-Z0-9_]/gi, '').toUpperCase() || 'CHOCOMESH_SMTP_PASS',
+        fromAddress: String(smtpInput.fromAddress || '').slice(0, 128),
+        recipients: Array.isArray(smtpInput.recipients) ? smtpInput.recipients.map((s) => String(s).trim()).filter((s) => s.includes('@')).slice(0, 20) : [],
+        triggerMode: smtpInput.triggerMode === 'digest' ? 'digest' : 'immediate',
+        minFailedMachines: Math.max(1, Math.min(50, Number(smtpInput.minFailedMachines) || 1)),
+        includeLogTailLines: Math.max(5, Math.min(200, Number(smtpInput.includeLogTailLines) || 25)),
+        subjectPrefix: String(smtpInput.subjectPrefix || '[MeshCentral Choco]').slice(0, 64),
+      });
+      fs.writeFileSync(obj.configPath, JSON.stringify(full, null, 2), 'utf8');
+      return true;
+    } catch (err) {
+      logDebug('saveSmtpSettings failed: ' + err.message);
+      return false;
+    }
+  }
+
+  function decodeXmlEntities(str) {
+    return String(str || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  }
+
+  function parseChocoAtom(xml) {
+    const entries = String(xml || '').match(/<entry>[\\s\\S]*?<\\/entry>/gi) || [];
+    const results = [];
+    for (const entry of entries) {
+      const idMatch = entry.match(/<d:Id[^>]*>([\\s\\S]*?)<\\/d:Id>/i);
+      const id = idMatch ? decodeXmlEntities(idMatch[1].trim()) : '';
+      if (!id || !PACKAGE_ID_REGEX.test(id)) continue;
+      const verMatch = entry.match(/<d:Version[^>]*>([\\s\\S]*?)<\\/d:Version>/i);
+      const titleMatch = entry.match(/<d:Title[^>]*>([\\s\\S]*?)<\\/d:Title>/i);
+      const sumMatch = entry.match(/<d:Summary[^>]*>([\\s\\S]*?)<\\/d:Summary>/i);
+      const dlMatch = entry.match(/<d:DownloadCount[^>]*>([\\s\\S]*?)<\\/d:DownloadCount>/i);
+      results.push({
+        id,
+        title: titleMatch ? decodeXmlEntities(titleMatch[1].trim()) : id,
+        version: verMatch ? decodeXmlEntities(verMatch[1].trim()) : 'latest',
+        summary: sumMatch ? decodeXmlEntities(sumMatch[1].replace(/\\s+/g, ' ').trim()).slice(0, 120) : 'Chocolatey package.',
+        downloads: dlMatch ? (parseInt(dlMatch[1], 10) || 0) : 0,
+      });
+    }
+    return results;
+  }
+
+  const FALLBACK_CATALOG = [
+    { id: 'googlechrome', title: 'Google Chrome', version: '131.0.6778', summary: 'Enterprise web browser with automatic updates.', downloads: 184200000 },
+    { id: 'firefox', title: 'Mozilla Firefox', version: '133.0.3', summary: 'Open-source web browser with GPO support.', downloads: 94100000 },
+    { id: '7zip', title: '7-Zip', version: '24.9.0', summary: 'Lightweight file archiver for 7z, ZIP, TAR, ISO.', downloads: 162400000 },
+    { id: 'vscode', title: 'Visual Studio Code', version: '1.96.2', summary: 'Extensible code editor with Git and debugging.', downloads: 118500000 },
+    { id: 'git', title: 'Git for Windows', version: '2.47.1', summary: 'Distributed version control and Git Bash.', downloads: 141900000 },
+    { id: 'notepadplusplus', title: 'Notepad++', version: '8.7.5', summary: 'Fast source code and plain-text editor.', downloads: 129300000 },
+    { id: 'vlc', title: 'VLC Media Player', version: '3.0.21', summary: 'Multimedia player for audio and video formats.', downloads: 108700000 },
+    { id: 'adobereader', title: 'Adobe Acrobat Reader DC', version: '24.005', summary: 'PDF viewer with annotation and signatures.', downloads: 135600000 },
+    { id: 'python3', title: 'Python 3', version: '3.13.1', summary: 'Python programming runtime and pip manager.', downloads: 112400000 },
+    { id: 'nodejs-lts', title: 'Node.js LTS', version: '22.12.0', summary: 'Long-term support JavaScript runtime and npm.', downloads: 86500000 },
+    { id: 'putty', title: 'PuTTY', version: '0.82.0', summary: 'SSH, Telnet, and serial console client.', downloads: 61500000 },
+    { id: 'sysinternals', title: 'Sysinternals Suite', version: '2024.12', summary: 'Microsoft troubleshooting utilities suite.', downloads: 29400000 },
+  ];
+
+  function searchChocolateyJson(query, res) {
+    const clean = String(query || '').trim().slice(0, 80);
+    if (clean.length < 2) {
+      return res.json({ source: 'catalog', packages: FALLBACK_CATALOG });
+    }
+    const safeFilter = clean.replace(/'/g, "''").toLowerCase();
+    const params = new URLSearchParams({
+      $filter: "IsLatestVersion eq true and contains(tolower(Id),'" + safeFilter + "')",
+      $orderby: 'DownloadCount desc',
+      $top: '20',
+    });
+    const url = 'https://community.chocolatey.org/api/v2/Packages()?' + params.toString();
+    const req = https.get(url, { timeout: 6000 }, (apiRes) => {
+      let body = '';
+      apiRes.on('data', (chunk) => { body += chunk; });
+      apiRes.on('end', () => {
+        const parsed = parseChocoAtom(body);
+        if (parsed.length > 0) return res.json({ source: 'live', packages: parsed });
+        const q = clean.toLowerCase();
+        return res.json({
+          source: 'catalog',
+          packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
+        });
+      });
+    });
+    req.on('error', () => {
+      const q = clean.toLowerCase();
+      res.json({
+        source: 'catalog',
+        packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      const q = clean.toLowerCase();
+      res.json({
+        source: 'catalog',
+        packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
+      });
+    });
+  }
+
+  function listMeshNodes(callback) {
+    const wsagents = (obj.meshServer && obj.meshServer.webserver && obj.meshServer.webserver.wsagents) || {};
+    const onlineIds = new Set(Object.keys(wsagents));
+    const result = [];
+
+    if (obj.meshServer && obj.meshServer.db && typeof obj.meshServer.db.GetAllType === 'function') {
+      obj.meshServer.db.GetAllType('node', (err, docs) => {
+        if (!err && Array.isArray(docs)) {
+          for (const doc of docs) {
+            if (!doc || !doc._id) continue;
+            result.push({
+              id: doc._id,
+              name: doc.name || doc.host || doc._id,
+              group: doc.meshid ? (obj.meshServer.webserver && obj.meshServer.webserver.meshes && obj.meshServer.webserver.meshes[doc.meshid] ? obj.meshServer.webserver.meshes[doc.meshid].name : 'Default') : 'Default',
+              os: doc.osdesc || 'Windows / Unknown',
+              online: onlineIds.has(doc._id),
+            });
+          }
+          result.sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+          return callback(result);
+        }
+        for (const id of onlineIds) {
+          const ws = wsagents[id];
+          result.push({ id, name: (ws && ws.name) || id, group: 'Connected', os: 'Online Agent', online: true });
+        }
+        return callback(result);
+      });
+      return;
+    }
+
+    for (const id of onlineIds) {
+      const ws = wsagents[id];
+      result.push({ id, name: (ws && ws.name) || id, group: 'Connected', os: 'Online Agent', online: true });
+    }
+    callback(result);
+  }
 
   obj.handleAdminReq = function (req, res, user) {
     var activeUser = resolveUser(req, user);
@@ -542,10 +671,20 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       return;
     }
     if (view === 'search') {
-      return searchChocolatey(req.query.q || '', res);
+      return searchChocolateyJson(req.query.q || '', res);
+    }
+    if (view === 'nodes') {
+      return listMeshNodes((nodes) => res.json({ nodes }));
+    }
+    if (view === 'jobs') {
+      return res.json({ jobs: Array.from(obj.jobs.values()).reverse() });
     }
     if (view === 'schedules') {
       return res.json({ schedules: loadSchedules() });
+    }
+    if (view === 'smtp') {
+      const s = loadSettings().smtp || {};
+      return res.json({ smtp: s });
     }
     const rawNodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId.slice(0, 128) : '';
     const isEmbed = req.query.embed === '1';
@@ -553,9 +692,11 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       layout: false,
       title: ${JSON.stringify(meta.name)},
       shortName: PLUGIN_SHORT_NAME,
+      shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\\\u003c'),
+      version: ${JSON.stringify(meta.version)},
       preselectedNodeId: rawNodeId,
+      preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\\\u003c'),
       isEmbed: isEmbed,
-      schedules: JSON.stringify(loadSchedules()),
     });
   };
 
@@ -584,18 +725,50 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       return res.json({ ok: true });
     }
 
+    if (body.action === 'save_smtp' && body.smtp) {
+      return res.json({ ok: saveSmtpSettings(body.smtp) });
+    }
+
+    if (body.action === 'test_email') {
+      const settings = loadSettings();
+      const smtp = settings.smtp || {};
+      const recipients = Array.isArray(smtp.recipients) ? smtp.recipients : [];
+      if (recipients.length === 0) return res.status(400).json({ error: 'Add at least one recipient address first.' });
+      const fakeJob = {
+        id: 'test-' + crypto.randomBytes(2).toString('hex'),
+        action: 'test_email',
+        packages: ['chocomesh-test'],
+        logs: [{ ts: new Date().toISOString(), hostname: 'TEST-NODE', msg: 'Test notification from ChocoMesh.' }],
+      };
+      return sendFailureEmail(fakeJob, [{ hostname: 'TEST-NODE', exitCode: 0, error: 'Test email verification.' }], true)
+        .then(() => res.json({ ok: true, message: 'Test email dispatched to ' + recipients.join(', ') }))
+        .catch((err) => res.status(500).json({ error: err.message }));
+    }
+
     return res.status(400).json({ error: 'Unknown plugin action' });
   };
 
   // Browser-side Web UI hooks serialized by MeshCentral via obj.exports.
   // Each function must remain self-contained (no server closures or require()).
-  obj.chocoHideTab = function () {
+  obj.chocoHideTab = function (restorePrevious) {
     var panel = document.getElementById('chocoMainTabPanel');
     if (panel) panel.style.display = 'none';
     var navItem = document.getElementById('chocoTopNavItem');
     if (navItem) {
       navItem.style.background = 'transparent';
+      navItem.style.color = '#ffffff';
       navItem.setAttribute('aria-current', 'false');
+    }
+    // Restore previous MeshCentral active rail tab only when closing via the Back button;
+    // when clicking another native tab, let MeshCentral own the new selection.
+    if (navItem && navItem.parentElement) {
+      var prev = navItem.parentElement.querySelectorAll('[data-choco-was-selected="1"]');
+      for (var i = 0; i < prev.length; i++) {
+        if (restorePrevious !== false) {
+          prev[i].classList.add('mselect');
+        }
+        prev[i].removeAttribute('data-choco-was-selected');
+      }
     }
   };
 
@@ -624,14 +797,16 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       header.style.display = 'flex';
       header.style.alignItems = 'center';
       header.style.justifyContent = 'space-between';
-      header.style.padding = '8px 16px';
+      header.style.height = '44px';
+      header.style.padding = '0 20px';
       header.style.background = '#0f172a';
       header.style.color = '#ffffff';
       header.style.fontFamily = 'system-ui, -apple-system, sans-serif';
       header.style.fontSize = '13px';
+      header.style.flexShrink = '0';
 
       var title = document.createElement('span');
-      title.textContent = 'Chocolatey Software Deploy';
+      title.textContent = 'ChocoMesh — Chocolatey Software Deploy';
       title.style.fontWeight = '600';
 
       var closeBtn = document.createElement('button');
@@ -645,7 +820,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       closeBtn.style.fontSize = '12px';
       closeBtn.style.cursor = 'pointer';
       closeBtn.onclick = function () {
-        pluginHandler['${shortName}'].chocoHideTab();
+        pluginHandler['${shortName}'].chocoHideTab(true);
       };
 
       header.appendChild(title);
@@ -672,7 +847,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       targetFrame.setAttribute('data-src', query);
     }
 
-    // Anchor panel strictly to the right edge of MeshCentral's narrow left rail
+    // Anchor panel flush to the right edge of MeshCentral's narrow left rail
     if (railEl && railEl.getBoundingClientRect) {
       var railRect = railEl.getBoundingClientRect();
       if (railRect.width > 0 && railRect.width < 260) {
@@ -682,11 +857,33 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       }
     }
 
-    panel.style.display = 'flex';
+    // Match MeshCentral's native selected rail tab: light slate bg, deep blue icon, zero radius
     if (navItem) {
-      navItem.style.background = 'rgba(255,255,255,0.16)';
+      var activeBg = '#e8edf3';
+      var activeColor = '#0c3b73';
+      if (navItem.parentElement) {
+        var currentSelected = navItem.parentElement.querySelectorAll('.mselect');
+        for (var i = 0; i < currentSelected.length; i++) {
+          if (currentSelected[i].id === 'chocoTopNavItem') continue;
+          var computed = window.getComputedStyle ? window.getComputedStyle(currentSelected[i]) : null;
+          if (computed && computed.backgroundColor && computed.backgroundColor !== 'rgba(0, 0, 0, 0)' && computed.backgroundColor !== 'transparent') {
+            activeBg = computed.backgroundColor;
+          }
+          var iconChild = currentSelected[i].querySelector('svg, i, span');
+          var iconComputed = iconChild && window.getComputedStyle ? window.getComputedStyle(iconChild) : computed;
+          if (iconComputed && iconComputed.color && iconComputed.color !== 'rgb(255, 255, 255)') {
+            activeColor = iconComputed.color;
+          }
+          currentSelected[i].setAttribute('data-choco-was-selected', '1');
+          currentSelected[i].classList.remove('mselect');
+        }
+      }
+      navItem.style.background = activeBg;
+      navItem.style.color = activeColor;
       navItem.setAttribute('aria-current', 'page');
     }
+
+    panel.style.display = 'flex';
   };
 
   obj.onWebUIStartupEnd = function () {
@@ -702,6 +899,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     var navHost = anchor ? anchor.parentElement : null;
     if (anchor && navHost) {
+      var anchorRect = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+      var itemHeight = anchorRect && anchorRect.height >= 36 && anchorRect.height <= 80 ? Math.round(anchorRect.height) : 54;
+
       var btn = document.createElement('button');
       btn.id = 'chocoTopNavItem';
       btn.type = 'button';
@@ -711,13 +911,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       btn.style.alignItems = 'center';
       btn.style.justifyContent = 'center';
       btn.style.width = '100%';
-      btn.style.height = '44px';
-      btn.style.flex = '0 0 44px';
-      btn.style.margin = '4px 0';
+      btn.style.height = itemHeight + 'px';
+      btn.style.flex = '0 0 ' + itemHeight + 'px';
+      btn.style.margin = '0';
       btn.style.padding = '0';
       btn.style.background = 'transparent';
       btn.style.border = '0';
-      btn.style.borderRadius = '4px';
+      btn.style.borderRadius = '0';
       btn.style.color = '#ffffff';
       btn.style.cursor = 'pointer';
       btn.style.boxSizing = 'border-box';
@@ -726,8 +926,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
       var svgNS = 'http://www.w3.org/2000/svg';
       var icon = document.createElementNS(svgNS, 'svg');
-      icon.setAttribute('width', '24');
-      icon.setAttribute('height', '24');
+      icon.setAttribute('width', '26');
+      icon.setAttribute('height', '26');
       icon.setAttribute('viewBox', '0 0 24 24');
       icon.setAttribute('fill', 'none');
       icon.setAttribute('aria-hidden', 'true');
@@ -736,13 +936,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       var hex = document.createElementNS(svgNS, 'path');
       hex.setAttribute('d', 'M12 3L20 7.5V16.5L12 21L4 16.5V7.5L12 3Z');
       hex.setAttribute('stroke', 'currentColor');
-      hex.setAttribute('stroke-width', '1.8');
+      hex.setAttribute('stroke-width', '2');
       hex.setAttribute('stroke-linejoin', 'round');
 
       var inner = document.createElementNS(svgNS, 'path');
       inner.setAttribute('d', 'M4 7.5L12 12L20 7.5M12 12V21');
       inner.setAttribute('stroke', 'currentColor');
-      inner.setAttribute('stroke-width', '1.8');
+      inner.setAttribute('stroke-width', '2');
       inner.setAttribute('stroke-linejoin', 'round');
 
       icon.appendChild(hex);
@@ -751,7 +951,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
       btn.onmouseenter = function () {
         if (btn.getAttribute('aria-current') !== 'page') {
-          btn.style.background = 'rgba(255,255,255,0.1)';
+          btn.style.background = 'rgba(255,255,255,0.12)';
         }
       };
       btn.onmouseleave = function () {
@@ -772,12 +972,12 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       }
 
       // Hide the Chocolatey panel when the user clicks any native MeshCentral nav link
-      var siblingLinks = navHost.querySelectorAll('a, div[onclick]');
+      var siblingLinks = navHost.querySelectorAll('a, div[onclick], button');
       for (var i = 0; i < siblingLinks.length; i++) {
         var el = siblingLinks[i];
         if (el.id === 'chocoTopNavItem') continue;
         el.addEventListener('click', function () {
-          pluginHandler['${shortName}'].chocoHideTab();
+          pluginHandler['${shortName}'].chocoHideTab(false);
         });
       }
     } else {
@@ -1023,56 +1223,616 @@ module.exports = { consoleaction };
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{title}}</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 24px; background: #f8fafc; color: #0f172a; }
-    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f8fafc; color: #0f172a; font-size: 14px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 24px; height: 52px; background: #fff; border-bottom: 1px solid #e2e8f0; }
+    .tabs { display: flex; gap: 4px; height: 100%; }
+    .tab { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 14px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; white-space: nowrap; }
+    .tab:hover { color: #0f172a; }
+    .tab.active { color: #1d4ed8; border-bottom-color: #1d4ed8; }
+    .ver { font-family: ui-monospace, monospace; font-size: 12px; color: #64748b; }
+    .main { max-width: 1280px; margin: 0 auto; padding: 20px 24px; }
+    .pane { display: none; }
+    .pane.active { display: block; }
+    .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
+    .card-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #e2e8f0; }
+    .card-hd h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .card-bd { padding: 14px 16px; }
     .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    input[type="text"] { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 6px; min-width: 260px; }
-    button { padding: 8px 14px; background: #1d4ed8; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-weight: 500; }
-    pre { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 6px; max-height: 360px; overflow: auto; font-size: 12px; }
+    input[type="text"], input[type="number"], input[type="email"], select { height: 36px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 13px; color: #0f172a; background: #fff; }
+    input.grow { flex: 1; min-width: 180px; }
+    button.btn { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    button.btn:hover { background: #f1f5f9; }
+    button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+    button.primary:hover { background: #1e40af; }
+    button.primary:disabled { background: #94a3b8; border-color: #94a3b8; cursor: not-allowed; }
+    button.danger { color: #b91c1c; border-color: #fecaca; }
+    .list { max-height: 360px; overflow-y: auto; }
+    .item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
+    .item:hover { background: #f8fafc; }
+    .item.selected { background: #eff6ff; }
+    .item-title { font-weight: 600; font-size: 13px; }
+    .item-id { font-family: ui-monospace, monospace; font-size: 11px; color: #64748b; margin-left: 6px; }
+    .item-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
+    .status-on { color: #15803d; font-size: 12px; font-weight: 600; }
+    .status-off { color: #64748b; font-size: 12px; }
+    .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; font-size: 13px; }
+    .term { background: #0f172a; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; padding: 14px; max-height: 380px; min-height: 200px; overflow-y: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .prog-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+    .bar-wrap { width: 160px; height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; }
+    .bar { height: 100%; background: #1d4ed8; transition: width 0.25s ease; }
+    .bar.ok { background: #15803d; }
+    .bar.err { background: #b91c1c; }
+    .muted { color: #64748b; font-size: 12px; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 720px) { .form-grid { grid-template-columns: 1fr; } }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #334155; }
+    .toast { font-size: 12px; font-weight: 600; color: #15803d; }
+    .err { font-size: 12px; font-weight: 600; color: #b91c1c; }
   </style>
 </head>
 <body>
-  <h1>{{title}}</h1>
-  <div class="card">
-    <div class="row">
-      <input id="pkgInput" type="text" placeholder="Package IDs (comma-separated, e.g. 7zip,googlechrome)" />
-      <input id="nodeInput" type="text" value="{{preselectedNodeId}}" placeholder="Target MeshCentral Node IDs" />
-      <label><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
-      <button id="deployBtn" type="button">Deploy Packages</button>
+  <div class="topbar">
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab active" data-tab="deploy">Packages &amp; Deploy</button>
+      <button type="button" class="tab" data-tab="logs">Live Logs</button>
+      <button type="button" class="tab" data-tab="schedules">Update Schedules</button>
+      <button type="button" class="tab" data-tab="alerts">Email Alerts</button>
+    </div>
+    <span class="ver">v{{version}}</span>
+  </div>
+
+  <div class="main">
+    <!-- Deploy Tab -->
+    <div id="pane-deploy" class="pane active">
+      <div class="grid">
+        <div class="card">
+          <div class="card-hd">
+            <h2>Chocolatey Packages</h2>
+            <span id="pkgFeedLabel" class="muted">Catalog</span>
+          </div>
+          <div class="card-bd row" style="border-bottom:1px solid #f1f5f9;">
+            <input id="pkgSearch" type="text" class="grow" placeholder="Search packages (e.g. chrome, 7zip, vscode)..." />
+            <input id="customPkg" type="text" style="width:130px" placeholder="Custom ID" />
+            <button id="addCustomBtn" type="button" class="btn">Add</button>
+          </div>
+          <div id="pkgList" class="list"></div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div class="card-hd">
+              <h2>Target MeshCentral Devices</h2>
+              <button id="refreshNodesBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;">Refresh</button>
+            </div>
+            <div class="card-bd row" style="padding-top:8px;padding-bottom:8px;border-bottom:1px solid #f1f5f9;">
+              <button id="selectOnlineBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;">Select online</button>
+              <button id="clearNodesBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;">Clear</button>
+              <span id="nodeCount" class="muted">0 selected</span>
+            </div>
+            <div id="nodeList" class="list" style="max-height:240px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><h2>Deployment Options</h2></div>
+            <div class="card-bd">
+              <div class="opts">
+                <div class="row">
+                  <select id="actionSelect">
+                    <option value="install">Install</option>
+                    <option value="upgrade">Upgrade</option>
+                    <option value="uninstall">Uninstall</option>
+                  </select>
+                  <span id="selectedPkgSummary" class="muted">0 packages selected</span>
+                </div>
+                <label class="row"><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
+                <label class="row"><input id="confirmYes" type="checkbox" checked /> Auto-confirm prompts (-y)</label>
+                <label class="row"><input id="ignoreChecksums" type="checkbox" /> Ignore checksum mismatches</label>
+              </div>
+              <button id="deployBtn" type="button" class="btn primary" style="width:100%;" disabled>Select packages and devices to deploy</button>
+              <div id="deployMsg" style="margin-top:8px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Logs Tab -->
+    <div id="pane-logs" class="pane">
+      <div class="card">
+        <div class="card-hd">
+          <h2>Endpoint Progress</h2>
+          <span id="activeJobLabel" class="muted">No active job</span>
+        </div>
+        <div id="progressList"><div class="card-bd muted">Start a deployment from Packages &amp; Deploy to monitor live progress here.</div></div>
+      </div>
+      <div class="card" style="border-color:#1e293b;background:#0f172a;">
+        <div class="card-hd" style="background:#020617;border-color:#1e293b;color:#fff;">
+          <h2>Live Output Stream</h2>
+          <button id="clearLogBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;background:#1e293b;color:#e2e8f0;border-color:#334155;">Clear</button>
+        </div>
+        <pre id="logOutput" class="term">Ready. Waiting for deployment output...</pre>
+      </div>
+    </div>
+
+    <!-- Schedules Tab -->
+    <div id="pane-schedules" class="pane">
+      <div class="card">
+        <div class="card-hd"><h2>Add Update Schedule</h2></div>
+        <div class="card-bd form-grid">
+          <label class="field">Name<input id="schedName" type="text" placeholder="Weekly Workstation Updates" /></label>
+          <label class="field">Cron (UTC)<input id="schedCron" type="text" value="0 2 * * 0" /></label>
+          <label class="field">Mode<select id="schedMode"><option value="all_outdated">All outdated packages</option><option value="selected_packages">Specific packages</option></select></label>
+          <label class="field">Packages (comma-separated)<input id="schedPkgs" type="text" placeholder="googlechrome, 7zip" /></label>
+        </div>
+        <div class="card-bd row" style="padding-top:0;">
+          <label class="row"><input id="schedBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
+          <label class="row"><input id="schedNotify" type="checkbox" checked /> Email on failure</label>
+          <button id="addSchedBtn" type="button" class="btn primary">Save schedule</button>
+          <span id="schedMsg" class="toast"></span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><h2>Configured Schedules</h2></div>
+        <div id="schedList"></div>
+      </div>
+    </div>
+
+    <!-- Email Alerts Tab -->
+    <div id="pane-alerts" class="pane">
+      <div class="card">
+        <div class="card-hd">
+          <h2>SMTP Failure Notifications</h2>
+          <label class="row" style="font-size:13px;"><input id="smtpEnabled" type="checkbox" checked /> Enabled</label>
+        </div>
+        <div class="card-bd form-grid">
+          <label class="field" style="grid-column:1/-1;"><span class="row"><input id="smtpUseMesh" type="checkbox" checked /> Use MeshCentral built-in mailserver first</span></label>
+          <label class="field">SMTP Host<input id="smtpHost" type="text" placeholder="smtp.example.com" /></label>
+          <label class="field">SMTP Port<input id="smtpPort" type="number" value="587" /></label>
+          <label class="field">Username<input id="smtpUser" type="text" /></label>
+          <label class="field">Password Env Var Name<input id="smtpEnv" type="text" value="CHOCOMESH_SMTP_PASS" /></label>
+          <label class="field">From Address<input id="smtpFrom" type="email" /></label>
+          <label class="field">Recipients (comma-separated)<input id="smtpTo" type="text" placeholder="it-ops@example.com" /></label>
+        </div>
+        <div class="card-bd row" style="padding-top:0;">
+          <button id="saveSmtpBtn" type="button" class="btn primary">Save settings</button>
+          <button id="testEmailBtn" type="button" class="btn">Send test email</button>
+          <span id="smtpMsg"></span>
+        </div>
+      </div>
     </div>
   </div>
-  <div class="card">
-    <h3>Live Installation Logs</h3>
-    <pre id="logOutput">Waiting for deployment events...</pre>
-  </div>
+
   <script>
-    const logEl = document.getElementById('logOutput');
-    const es = new EventSource('/pluginadmin.ashx?pin={{shortName}}&view=stream');
-    es.addEventListener('log', (evt) => {
-      const data = JSON.parse(evt.data);
-      const line = '[' + data.entry.ts + '] [' + data.entry.hostname + '] ' + data.entry.msg + '\\n';
-      logEl.textContent += line;
-      logEl.scrollTop = logEl.scrollHeight;
+    const PIN = {{{shortNameJson}}};
+    const PRESELECTED_NODE = {{{preselectedNodeIdJson}}};
+    const selectedPkgs = new Set();
+    const selectedNodes = new Set(PRESELECTED_NODE ? [PRESELECTED_NODE] : []);
+    let catalog = [];
+    let nodes = [];
+    let schedules = [];
+    let latestJob = null;
+
+    function apiUrl(view) {
+      return '/pluginadmin.ashx?pin=' + encodeURIComponent(PIN) + '&view=' + encodeURIComponent(view);
+    }
+
+    function setTab(name) {
+      document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.getAttribute('data-tab') === name));
+      document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === 'pane-' + name));
+    }
+
+    document.querySelectorAll('.tab').forEach((btn) => {
+      btn.addEventListener('click', () => setTab(btn.getAttribute('data-tab')));
     });
+
+    function updateDeployButton() {
+      const btn = document.getElementById('deployBtn');
+      const pc = selectedPkgs.size;
+      const nc = selectedNodes.size;
+      document.getElementById('selectedPkgSummary').textContent = pc + ' package' + (pc === 1 ? '' : 's') + ' selected';
+      document.getElementById('nodeCount').textContent = nc + ' selected';
+      btn.disabled = pc === 0 || nc === 0;
+      const verb = document.getElementById('actionSelect').value;
+      btn.textContent = btn.disabled ? 'Select packages and devices to deploy' : ('Run ' + verb + ' (' + pc + ' pkg -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')');
+    }
+
+    function renderPackages() {
+      const list = document.getElementById('pkgList');
+      list.textContent = '';
+      if (!catalog.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-bd muted';
+        empty.textContent = 'No matching packages. Enter a custom ID above to add it directly.';
+        list.appendChild(empty);
+        return;
+      }
+      for (const pkg of catalog) {
+        const row = document.createElement('div');
+        const isSel = selectedPkgs.has(pkg.id);
+        row.className = 'item' + (isSel ? ' selected' : '');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = isSel;
+        cb.style.marginTop = '3px';
+        const body = document.createElement('div');
+        const top = document.createElement('div');
+        const t = document.createElement('span');
+        t.className = 'item-title';
+        t.textContent = pkg.title;
+        const id = document.createElement('span');
+        id.className = 'item-id';
+        id.textContent = pkg.id + ' · ' + pkg.version;
+        top.appendChild(t);
+        top.appendChild(id);
+        const sub = document.createElement('div');
+        sub.className = 'item-sub';
+        sub.textContent = pkg.summary;
+        body.appendChild(top);
+        body.appendChild(sub);
+        row.appendChild(cb);
+        row.appendChild(body);
+        row.addEventListener('click', (e) => {
+          if (e.target !== cb) cb.checked = !cb.checked;
+          if (cb.checked) selectedPkgs.add(pkg.id); else selectedPkgs.delete(pkg.id);
+          row.classList.toggle('selected', cb.checked);
+          updateDeployButton();
+        });
+        list.appendChild(row);
+      }
+    }
+
+    async function loadPackages(query) {
+      try {
+        const res = await fetch(apiUrl('search') + '&q=' + encodeURIComponent(query || ''));
+        const data = await res.json();
+        catalog = Array.isArray(data.packages) ? data.packages : [];
+        document.getElementById('pkgFeedLabel').textContent = data.source === 'live' ? 'Live Chocolatey feed' : 'Popular catalog';
+        renderPackages();
+      } catch (err) {
+        document.getElementById('pkgFeedLabel').textContent = 'Unavailable';
+      }
+    }
+
+    function renderNodes() {
+      const list = document.getElementById('nodeList');
+      list.textContent = '';
+      if (!nodes.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-bd muted';
+        empty.textContent = 'No MeshCentral devices found.';
+        list.appendChild(empty);
+        return;
+      }
+      for (const node of nodes) {
+        const row = document.createElement('div');
+        const isSel = selectedNodes.has(node.id);
+        row.className = 'item' + (isSel ? ' selected' : '');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = isSel;
+        cb.style.marginTop = '3px';
+        const body = document.createElement('div');
+        body.style.flex = '1';
+        const top = document.createElement('div');
+        top.className = 'row';
+        top.style.justifyContent = 'space-between';
+        const nm = document.createElement('span');
+        nm.className = 'item-title';
+        nm.textContent = node.name;
+        const st = document.createElement('span');
+        st.className = node.online ? 'status-on' : 'status-off';
+        st.textContent = node.online ? 'Online' : 'Offline';
+        top.appendChild(nm);
+        top.appendChild(st);
+        const sub = document.createElement('div');
+        sub.className = 'item-sub';
+        sub.textContent = node.group + ' · ' + node.os;
+        body.appendChild(top);
+        body.appendChild(sub);
+        row.appendChild(cb);
+        row.appendChild(body);
+        row.addEventListener('click', (e) => {
+          if (e.target !== cb) cb.checked = !cb.checked;
+          if (cb.checked) selectedNodes.add(node.id); else selectedNodes.delete(node.id);
+          row.classList.toggle('selected', cb.checked);
+          updateDeployButton();
+        });
+        list.appendChild(row);
+      }
+    }
+
+    async function loadNodes() {
+      try {
+        const res = await fetch(apiUrl('nodes'));
+        const data = await res.json();
+        nodes = Array.isArray(data.nodes) ? data.nodes : [];
+        renderNodes();
+        updateDeployButton();
+      } catch (err) {}
+    }
+
+    function renderProgress(job) {
+      latestJob = job;
+      const host = document.getElementById('progressList');
+      document.getElementById('activeJobLabel').textContent = job.id + ' · ' + job.status;
+      host.textContent = '';
+      const machines = Object.values(job.machines || {});
+      for (const m of machines) {
+        const row = document.createElement('div');
+        row.className = 'prog-row';
+        const left = document.createElement('div');
+        const nm = document.createElement('div');
+        nm.className = 'item-title';
+        nm.textContent = m.hostname;
+        const st = document.createElement('div');
+        st.className = 'muted';
+        st.textContent = m.status + (m.error ? ' — ' + m.error : '');
+        left.appendChild(nm);
+        left.appendChild(st);
+        const wrap = document.createElement('div');
+        wrap.className = 'bar-wrap';
+        const bar = document.createElement('div');
+        bar.className = 'bar' + (m.status === 'completed' ? ' ok' : m.status === 'failed' ? ' err' : '');
+        bar.style.width = (m.progress || 0) + '%';
+        wrap.appendChild(bar);
+        row.appendChild(left);
+        row.appendChild(wrap);
+        host.appendChild(row);
+      }
+    }
+
+    function renderSchedules() {
+      const host = document.getElementById('schedList');
+      host.textContent = '';
+      if (!schedules.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-bd muted';
+        empty.textContent = 'No automated schedules configured yet.';
+        host.appendChild(empty);
+        return;
+      }
+      schedules.forEach((s, idx) => {
+        const row = document.createElement('div');
+        row.className = 'prog-row';
+        const info = document.createElement('div');
+        const nm = document.createElement('div');
+        nm.className = 'item-title';
+        nm.textContent = s.name + (s.enabled ? '' : ' (Paused)');
+        const sub = document.createElement('div');
+        sub.className = 'muted';
+        sub.textContent = s.cronExpression + ' · ' + (s.targetMode === 'all_outdated' ? 'All outdated' : (s.packages || []).join(', '));
+        info.appendChild(nm);
+        info.appendChild(sub);
+        const actions = document.createElement('div');
+        actions.className = 'row';
+        const tog = document.createElement('button');
+        tog.type = 'button';
+        tog.className = 'btn';
+        tog.style.height = '28px';
+        tog.textContent = s.enabled ? 'Pause' : 'Enable';
+        tog.onclick = async () => {
+          schedules[idx].enabled = !schedules[idx].enabled;
+          await saveSchedules();
+        };
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'btn danger';
+        del.style.height = '28px';
+        del.textContent = 'Delete';
+        del.onclick = async () => {
+          schedules.splice(idx, 1);
+          await saveSchedules();
+        };
+        actions.appendChild(tog);
+        actions.appendChild(del);
+        row.appendChild(info);
+        row.appendChild(actions);
+        host.appendChild(row);
+      });
+    }
+
+    async function loadSchedules() {
+      const res = await fetch(apiUrl('schedules'));
+      const data = await res.json();
+      schedules = Array.isArray(data.schedules) ? data.schedules : [];
+      renderSchedules();
+    }
+
+    async function saveSchedules() {
+      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save_schedules', schedules }),
+      });
+      if (!res.ok) {
+        const msg = document.getElementById('schedMsg');
+        msg.className = 'err';
+        msg.textContent = 'Failed to save schedules';
+        return false;
+      }
+      renderSchedules();
+      return true;
+    }
+
+    async function loadJobs() {
+      try {
+        const res = await fetch(apiUrl('jobs'));
+        const data = await res.json();
+        const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+        if (jobs.length > 0) {
+          renderProgress(jobs[0]);
+          const logBox = document.getElementById('logOutput');
+          if (Array.isArray(jobs[0].logs) && jobs[0].logs.length > 0 && logBox.textContent.startsWith('Ready. Waiting')) {
+            logBox.textContent = jobs[0].logs.map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg).join('\\n') + '\\n';
+            logBox.scrollTop = logBox.scrollHeight;
+          }
+        }
+      } catch (err) {}
+    }
+
+    async function loadSmtp() {
+      const res = await fetch(apiUrl('smtp'));
+      const data = await res.json();
+      const s = data.smtp || {};
+      document.getElementById('smtpEnabled').checked = s.enabled !== false;
+      document.getElementById('smtpUseMesh').checked = s.useMeshCentralMail !== false;
+      document.getElementById('smtpHost').value = s.host || '';
+      document.getElementById('smtpPort').value = s.port || 587;
+      document.getElementById('smtpUser').value = s.username || '';
+      document.getElementById('smtpEnv').value = s.passwordEnvVar || 'CHOCOMESH_SMTP_PASS';
+      document.getElementById('smtpFrom').value = s.fromAddress || '';
+      document.getElementById('smtpTo').value = Array.isArray(s.recipients) ? s.recipients.join(', ') : '';
+    }
+
+    let searchTimer;
+    document.getElementById('pkgSearch').addEventListener('input', (e) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadPackages(e.target.value), 250);
+    });
+    document.getElementById('addCustomBtn').addEventListener('click', () => {
+      const id = document.getElementById('customPkg').value.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(id)) return;
+      selectedPkgs.add(id);
+      if (!catalog.some((p) => p.id === id)) {
+        catalog.unshift({ id, title: id, version: 'latest', summary: 'Custom Chocolatey package ID.', downloads: 0 });
+      }
+      document.getElementById('customPkg').value = '';
+      renderPackages();
+      updateDeployButton();
+    });
+    document.getElementById('actionSelect').addEventListener('change', updateDeployButton);
+    document.getElementById('refreshNodesBtn').addEventListener('click', loadNodes);
+    document.getElementById('selectOnlineBtn').addEventListener('click', () => {
+      nodes.filter((n) => n.online).forEach((n) => selectedNodes.add(n.id));
+      renderNodes();
+      updateDeployButton();
+    });
+    document.getElementById('clearNodesBtn').addEventListener('click', () => {
+      selectedNodes.clear();
+      renderNodes();
+      updateDeployButton();
+    });
+    document.getElementById('clearLogBtn').addEventListener('click', () => {
+      document.getElementById('logOutput').textContent = '';
+    });
+
     document.getElementById('deployBtn').addEventListener('click', async () => {
-      const packages = document.getElementById('pkgInput').value.split(',').map((s) => s.trim()).filter(Boolean);
-      const nodeIds = document.getElementById('nodeInput').value.split(',').map((s) => s.trim()).filter(Boolean);
-      const res = await fetch('/pluginadmin.ashx?pin={{shortName}}', {
+      const msg = document.getElementById('deployMsg');
+      msg.textContent = '';
+      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'deploy',
-          command: 'install',
-          packages,
-          nodeIds,
-          options: { autoBootstrapChoco: document.getElementById('autoBootstrap').checked }
-        })
+          command: document.getElementById('actionSelect').value,
+          packages: Array.from(selectedPkgs),
+          nodeIds: Array.from(selectedNodes),
+          options: {
+            autoBootstrapChoco: document.getElementById('autoBootstrap').checked,
+            confirmYes: document.getElementById('confirmYes').checked,
+            ignoreChecksums: document.getElementById('ignoreChecksums').checked,
+          },
+        }),
       });
-      const result = await res.json();
-      logEl.textContent += JSON.stringify(result, null, 2) + '\\n';
+      const data = await res.json();
+      if (!res.ok) {
+        msg.className = 'err';
+        msg.textContent = data.error || 'Deployment failed to start.';
+        return;
+      }
+      renderProgress(data.job);
+      setTab('logs');
     });
+
+    document.getElementById('addSchedBtn').addEventListener('click', async () => {
+      const name = document.getElementById('schedName').value.trim();
+      if (!name) return;
+      schedules.unshift({
+        id: 'sched-' + Date.now().toString(36),
+        name,
+        enabled: true,
+        cronExpression: document.getElementById('schedCron').value.trim() || '0 2 * * 0',
+        targetMode: document.getElementById('schedMode').value,
+        packages: document.getElementById('schedPkgs').value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+        autoBootstrap: document.getElementById('schedBootstrap').checked,
+        notifyOnFailure: document.getElementById('schedNotify').checked,
+      });
+      document.getElementById('schedName').value = '';
+      const ok = await saveSchedules();
+      if (ok) {
+        const msg = document.getElementById('schedMsg');
+        msg.className = 'toast';
+        msg.textContent = 'Saved to scheduler.json';
+        setTimeout(() => { msg.textContent = ''; }, 2500);
+      }
+    });
+
+    document.getElementById('saveSmtpBtn').addEventListener('click', async () => {
+      const msg = document.getElementById('smtpMsg');
+      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_smtp',
+          smtp: {
+            enabled: document.getElementById('smtpEnabled').checked,
+            useMeshCentralMail: document.getElementById('smtpUseMesh').checked,
+            host: document.getElementById('smtpHost').value.trim(),
+            port: Number(document.getElementById('smtpPort').value) || 587,
+            secureMode: Number(document.getElementById('smtpPort').value) === 465 ? 'tls' : 'starttls',
+            username: document.getElementById('smtpUser').value.trim(),
+            passwordEnvVar: document.getElementById('smtpEnv').value.trim() || 'CHOCOMESH_SMTP_PASS',
+            fromAddress: document.getElementById('smtpFrom').value.trim(),
+            recipients: document.getElementById('smtpTo').value.split(',').map((s) => s.trim()).filter(Boolean),
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const saved = res.ok && data.ok !== false;
+      msg.className = saved ? 'toast' : 'err';
+      msg.textContent = saved ? 'Saved to config.json' : 'Failed to save settings';
+    });
+
+    document.getElementById('testEmailBtn').addEventListener('click', async () => {
+      const msg = document.getElementById('smtpMsg');
+      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'test_email' }),
+      });
+      const data = await res.json();
+      msg.className = res.ok ? 'toast' : 'err';
+      msg.textContent = res.ok ? (data.message || 'Test email sent') : (data.error || 'Email send failed');
+    });
+
+    const logEl = document.getElementById('logOutput');
+    const es = new EventSource(apiUrl('stream'));
+    es.addEventListener('log', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        const line = '[' + data.entry.ts + '] [' + data.entry.hostname + '] ' + data.entry.msg + '\\n';
+        if (logEl.textContent.startsWith('Ready. Waiting')) logEl.textContent = '';
+        logEl.textContent += line;
+        logEl.scrollTop = logEl.scrollHeight;
+      } catch (e) {}
+    });
+    es.addEventListener('job_update', (evt) => {
+      try {
+        renderProgress(JSON.parse(evt.data));
+      } catch (e) {}
+    });
+
+    loadPackages('');
+    loadNodes();
+    loadSchedules();
+    loadSmtp();
+    loadJobs();
   </script>
 </body>
 </html>

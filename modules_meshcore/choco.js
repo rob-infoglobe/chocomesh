@@ -173,4 +173,3 @@ function consoleaction(args, rights, sessionid, parent) {
 }
 
 module.exports = { consoleaction };
-

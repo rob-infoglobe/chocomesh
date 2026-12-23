@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.2.1
+ * Version: 1.3.0
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -113,12 +113,15 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   }
 
   // Send failure notification email via nodemailer or MeshCentral's native mailserver
-  async function sendFailureEmail(job, failedMachines) {
+  async function sendFailureEmail(job, failedMachines, forceSend) {
     const settings = loadSettings();
     const smtp = settings.smtp || {};
-    if (!smtp.enabled) return;
-    if (!Array.isArray(smtp.recipients) || smtp.recipients.length === 0) return;
-    if (failedMachines.length < (smtp.minFailedMachines || 1)) return;
+    if (!forceSend && !smtp.enabled) return;
+    if (!Array.isArray(smtp.recipients) || smtp.recipients.length === 0) {
+      if (forceSend) throw new Error('Add at least one recipient email address.');
+      return;
+    }
+    if (!forceSend && failedMachines.length < (smtp.minFailedMachines || 1)) return;
 
     const tailCount = Math.max(5, Math.min(200, smtp.includeLogTailLines || 25));
     const subject =
@@ -162,6 +165,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       nodemailer = require('nodemailer');
     } catch (err) {
       logDebug('nodemailer not installed; skipping SMTP alert');
+      if (forceSend) throw new Error('nodemailer is not installed in the plugin directory (run npm install --production).');
       return;
     }
 
@@ -353,30 +357,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     }
   }
 
-  // Proxy live searches strictly to community.chocolatey.org OData API
-  function searchChocolatey(query, res) {
-    const clean = String(query || '').replace(/'/g, "''").slice(0, 80);
-    const params = new URLSearchParams({
-      $filter: "IsLatestVersion eq true and contains(tolower(Id),'" + clean.toLowerCase() + "')",
-      $orderby: 'DownloadCount desc',
-      $top: '20',
-    });
-    const url = 'https://community.chocolatey.org/api/v2/Packages()?' + params.toString();
-
-    const req = https.get(url, { timeout: 8000 }, (apiRes) => {
-      let body = '';
-      apiRes.on('data', (chunk) => { body += chunk; });
-      apiRes.on('end', () => {
-        res.status(200).type('application/atom+xml').send(body);
-      });
-    });
-    req.on('error', () => res.status(502).json({ error: 'Unable to reach Chocolatey feed' }));
-    req.on('timeout', () => {
-      req.destroy();
-      res.status(504).json({ error: 'Chocolatey search timed out' });
-    });
-  }
-
   obj.server_startup = function () {
     ensureDataDir();
     if (obj.parent && typeof obj.parent.registerPermissions === 'function') {
@@ -397,9 +377,158 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         logDebug('registerPermissions skipped: ' + err.message);
       }
     }
+    if (obj.schedulerTimer) clearInterval(obj.schedulerTimer);
     obj.schedulerTimer = setInterval(runSchedulerTick, 30000);
-    logDebug('v1.2.1 initialized');
+    logDebug('v1.3.0 initialized');
   };
+
+  function saveSmtpSettings(smtpInput) {
+    try {
+      const full = JSON.parse(fs.readFileSync(obj.configPath, 'utf8'));
+      full.settings = full.settings || {};
+      full.settings.smtp = Object.assign({}, full.settings.smtp || {}, {
+        enabled: Boolean(smtpInput.enabled),
+        useMeshCentralMail: Boolean(smtpInput.useMeshCentralMail),
+        host: String(smtpInput.host || '').slice(0, 128),
+        port: Math.max(1, Math.min(65535, Number(smtpInput.port) || 587)),
+        secure: smtpInput.secureMode === 'tls',
+        requireTLS: smtpInput.secureMode === 'starttls',
+        username: String(smtpInput.username || '').slice(0, 128),
+        passwordEnvVar: String(smtpInput.passwordEnvVar || 'CHOCOMESH_SMTP_PASS').replace(/[^A-Z0-9_]/gi, '').toUpperCase() || 'CHOCOMESH_SMTP_PASS',
+        fromAddress: String(smtpInput.fromAddress || '').slice(0, 128),
+        recipients: Array.isArray(smtpInput.recipients) ? smtpInput.recipients.map((s) => String(s).trim()).filter((s) => s.includes('@')).slice(0, 20) : [],
+        triggerMode: smtpInput.triggerMode === 'digest' ? 'digest' : 'immediate',
+        minFailedMachines: Math.max(1, Math.min(50, Number(smtpInput.minFailedMachines) || 1)),
+        includeLogTailLines: Math.max(5, Math.min(200, Number(smtpInput.includeLogTailLines) || 25)),
+        subjectPrefix: String(smtpInput.subjectPrefix || '[MeshCentral Choco]').slice(0, 64),
+      });
+      fs.writeFileSync(obj.configPath, JSON.stringify(full, null, 2), 'utf8');
+      return true;
+    } catch (err) {
+      logDebug('saveSmtpSettings failed: ' + err.message);
+      return false;
+    }
+  }
+
+  function decodeXmlEntities(str) {
+    return String(str || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  }
+
+  function parseChocoAtom(xml) {
+    const entries = String(xml || '').match(/<entry>[\s\S]*?<\/entry>/gi) || [];
+    const results = [];
+    for (const entry of entries) {
+      const idMatch = entry.match(/<d:Id[^>]*>([\s\S]*?)<\/d:Id>/i);
+      const id = idMatch ? decodeXmlEntities(idMatch[1].trim()) : '';
+      if (!id || !PACKAGE_ID_REGEX.test(id)) continue;
+      const verMatch = entry.match(/<d:Version[^>]*>([\s\S]*?)<\/d:Version>/i);
+      const titleMatch = entry.match(/<d:Title[^>]*>([\s\S]*?)<\/d:Title>/i);
+      const sumMatch = entry.match(/<d:Summary[^>]*>([\s\S]*?)<\/d:Summary>/i);
+      const dlMatch = entry.match(/<d:DownloadCount[^>]*>([\s\S]*?)<\/d:DownloadCount>/i);
+      results.push({
+        id,
+        title: titleMatch ? decodeXmlEntities(titleMatch[1].trim()) : id,
+        version: verMatch ? decodeXmlEntities(verMatch[1].trim()) : 'latest',
+        summary: sumMatch ? decodeXmlEntities(sumMatch[1].replace(/\s+/g, ' ').trim()).slice(0, 120) : 'Chocolatey package.',
+        downloads: dlMatch ? (parseInt(dlMatch[1], 10) || 0) : 0,
+      });
+    }
+    return results;
+  }
+
+  const FALLBACK_CATALOG = [
+    { id: 'googlechrome', title: 'Google Chrome', version: '131.0.6778', summary: 'Enterprise web browser with automatic updates.', downloads: 184200000 },
+    { id: 'firefox', title: 'Mozilla Firefox', version: '133.0.3', summary: 'Open-source web browser with GPO support.', downloads: 94100000 },
+    { id: '7zip', title: '7-Zip', version: '24.9.0', summary: 'Lightweight file archiver for 7z, ZIP, TAR, ISO.', downloads: 162400000 },
+    { id: 'vscode', title: 'Visual Studio Code', version: '1.96.2', summary: 'Extensible code editor with Git and debugging.', downloads: 118500000 },
+    { id: 'git', title: 'Git for Windows', version: '2.47.1', summary: 'Distributed version control and Git Bash.', downloads: 141900000 },
+    { id: 'notepadplusplus', title: 'Notepad++', version: '8.7.5', summary: 'Fast source code and plain-text editor.', downloads: 129300000 },
+    { id: 'vlc', title: 'VLC Media Player', version: '3.0.21', summary: 'Multimedia player for audio and video formats.', downloads: 108700000 },
+    { id: 'adobereader', title: 'Adobe Acrobat Reader DC', version: '24.005', summary: 'PDF viewer with annotation and signatures.', downloads: 135600000 },
+    { id: 'python3', title: 'Python 3', version: '3.13.1', summary: 'Python programming runtime and pip manager.', downloads: 112400000 },
+    { id: 'nodejs-lts', title: 'Node.js LTS', version: '22.12.0', summary: 'Long-term support JavaScript runtime and npm.', downloads: 86500000 },
+    { id: 'putty', title: 'PuTTY', version: '0.82.0', summary: 'SSH, Telnet, and serial console client.', downloads: 61500000 },
+    { id: 'sysinternals', title: 'Sysinternals Suite', version: '2024.12', summary: 'Microsoft troubleshooting utilities suite.', downloads: 29400000 },
+  ];
+
+  function searchChocolateyJson(query, res) {
+    const clean = String(query || '').trim().slice(0, 80);
+    if (clean.length < 2) {
+      return res.json({ source: 'catalog', packages: FALLBACK_CATALOG });
+    }
+    const safeFilter = clean.replace(/'/g, "''").toLowerCase();
+    const params = new URLSearchParams({
+      $filter: "IsLatestVersion eq true and contains(tolower(Id),'" + safeFilter + "')",
+      $orderby: 'DownloadCount desc',
+      $top: '20',
+    });
+    const url = 'https://community.chocolatey.org/api/v2/Packages()?' + params.toString();
+    const req = https.get(url, { timeout: 6000 }, (apiRes) => {
+      let body = '';
+      apiRes.on('data', (chunk) => { body += chunk; });
+      apiRes.on('end', () => {
+        const parsed = parseChocoAtom(body);
+        if (parsed.length > 0) return res.json({ source: 'live', packages: parsed });
+        const q = clean.toLowerCase();
+        return res.json({
+          source: 'catalog',
+          packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
+        });
+      });
+    });
+    req.on('error', () => {
+      const q = clean.toLowerCase();
+      res.json({
+        source: 'catalog',
+        packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      const q = clean.toLowerCase();
+      res.json({
+        source: 'catalog',
+        packages: FALLBACK_CATALOG.filter((p) => p.id.includes(q) || p.title.toLowerCase().includes(q)),
+      });
+    });
+  }
+
+  function listMeshNodes(callback) {
+    const wsagents = (obj.meshServer && obj.meshServer.webserver && obj.meshServer.webserver.wsagents) || {};
+    const onlineIds = new Set(Object.keys(wsagents));
+    const result = [];
+
+    if (obj.meshServer && obj.meshServer.db && typeof obj.meshServer.db.GetAllType === 'function') {
+      obj.meshServer.db.GetAllType('node', (err, docs) => {
+        if (!err && Array.isArray(docs)) {
+          for (const doc of docs) {
+            if (!doc || !doc._id) continue;
+            result.push({
+              id: doc._id,
+              name: doc.name || doc.host || doc._id,
+              group: doc.meshid ? (obj.meshServer.webserver && obj.meshServer.webserver.meshes && obj.meshServer.webserver.meshes[doc.meshid] ? obj.meshServer.webserver.meshes[doc.meshid].name : 'Default') : 'Default',
+              os: doc.osdesc || 'Windows / Unknown',
+              online: onlineIds.has(doc._id),
+            });
+          }
+          result.sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+          return callback(result);
+        }
+        for (const id of onlineIds) {
+          const ws = wsagents[id];
+          result.push({ id, name: (ws && ws.name) || id, group: 'Connected', os: 'Online Agent', online: true });
+        }
+        return callback(result);
+      });
+      return;
+    }
+
+    for (const id of onlineIds) {
+      const ws = wsagents[id];
+      result.push({ id, name: (ws && ws.name) || id, group: 'Connected', os: 'Online Agent', online: true });
+    }
+    callback(result);
+  }
 
   obj.handleAdminReq = function (req, res, user) {
     var activeUser = resolveUser(req, user);
@@ -417,10 +546,20 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       return;
     }
     if (view === 'search') {
-      return searchChocolatey(req.query.q || '', res);
+      return searchChocolateyJson(req.query.q || '', res);
+    }
+    if (view === 'nodes') {
+      return listMeshNodes((nodes) => res.json({ nodes }));
+    }
+    if (view === 'jobs') {
+      return res.json({ jobs: Array.from(obj.jobs.values()).reverse() });
     }
     if (view === 'schedules') {
       return res.json({ schedules: loadSchedules() });
+    }
+    if (view === 'smtp') {
+      const s = loadSettings().smtp || {};
+      return res.json({ smtp: s });
     }
     const rawNodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId.slice(0, 128) : '';
     const isEmbed = req.query.embed === '1';
@@ -428,9 +567,11 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       layout: false,
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
+      shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
+      version: "1.3.0",
       preselectedNodeId: rawNodeId,
+      preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,
-      schedules: JSON.stringify(loadSchedules()),
     });
   };
 
@@ -459,18 +600,50 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       return res.json({ ok: true });
     }
 
+    if (body.action === 'save_smtp' && body.smtp) {
+      return res.json({ ok: saveSmtpSettings(body.smtp) });
+    }
+
+    if (body.action === 'test_email') {
+      const settings = loadSettings();
+      const smtp = settings.smtp || {};
+      const recipients = Array.isArray(smtp.recipients) ? smtp.recipients : [];
+      if (recipients.length === 0) return res.status(400).json({ error: 'Add at least one recipient address first.' });
+      const fakeJob = {
+        id: 'test-' + crypto.randomBytes(2).toString('hex'),
+        action: 'test_email',
+        packages: ['chocomesh-test'],
+        logs: [{ ts: new Date().toISOString(), hostname: 'TEST-NODE', msg: 'Test notification from ChocoMesh.' }],
+      };
+      return sendFailureEmail(fakeJob, [{ hostname: 'TEST-NODE', exitCode: 0, error: 'Test email verification.' }], true)
+        .then(() => res.json({ ok: true, message: 'Test email dispatched to ' + recipients.join(', ') }))
+        .catch((err) => res.status(500).json({ error: err.message }));
+    }
+
     return res.status(400).json({ error: 'Unknown plugin action' });
   };
 
   // Browser-side Web UI hooks serialized by MeshCentral via obj.exports.
   // Each function must remain self-contained (no server closures or require()).
-  obj.chocoHideTab = function () {
+  obj.chocoHideTab = function (restorePrevious) {
     var panel = document.getElementById('chocoMainTabPanel');
     if (panel) panel.style.display = 'none';
     var navItem = document.getElementById('chocoTopNavItem');
     if (navItem) {
       navItem.style.background = 'transparent';
+      navItem.style.color = '#ffffff';
       navItem.setAttribute('aria-current', 'false');
+    }
+    // Restore previous MeshCentral active rail tab only when closing via the Back button;
+    // when clicking another native tab, let MeshCentral own the new selection.
+    if (navItem && navItem.parentElement) {
+      var prev = navItem.parentElement.querySelectorAll('[data-choco-was-selected="1"]');
+      for (var i = 0; i < prev.length; i++) {
+        if (restorePrevious !== false) {
+          prev[i].classList.add('mselect');
+        }
+        prev[i].removeAttribute('data-choco-was-selected');
+      }
     }
   };
 
@@ -499,14 +672,16 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       header.style.display = 'flex';
       header.style.alignItems = 'center';
       header.style.justifyContent = 'space-between';
-      header.style.padding = '8px 16px';
+      header.style.height = '44px';
+      header.style.padding = '0 20px';
       header.style.background = '#0f172a';
       header.style.color = '#ffffff';
       header.style.fontFamily = 'system-ui, -apple-system, sans-serif';
       header.style.fontSize = '13px';
+      header.style.flexShrink = '0';
 
       var title = document.createElement('span');
-      title.textContent = 'Chocolatey Software Deploy';
+      title.textContent = 'ChocoMesh — Chocolatey Software Deploy';
       title.style.fontWeight = '600';
 
       var closeBtn = document.createElement('button');
@@ -520,7 +695,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       closeBtn.style.fontSize = '12px';
       closeBtn.style.cursor = 'pointer';
       closeBtn.onclick = function () {
-        pluginHandler['choco'].chocoHideTab();
+        pluginHandler['choco'].chocoHideTab(true);
       };
 
       header.appendChild(title);
@@ -547,7 +722,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       targetFrame.setAttribute('data-src', query);
     }
 
-    // Anchor panel strictly to the right edge of MeshCentral's narrow left rail
+    // Anchor panel flush to the right edge of MeshCentral's narrow left rail
     if (railEl && railEl.getBoundingClientRect) {
       var railRect = railEl.getBoundingClientRect();
       if (railRect.width > 0 && railRect.width < 260) {
@@ -557,11 +732,33 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       }
     }
 
-    panel.style.display = 'flex';
+    // Match MeshCentral's native selected rail tab: light slate bg, deep blue icon, zero radius
     if (navItem) {
-      navItem.style.background = 'rgba(255,255,255,0.16)';
+      var activeBg = '#e8edf3';
+      var activeColor = '#0c3b73';
+      if (navItem.parentElement) {
+        var currentSelected = navItem.parentElement.querySelectorAll('.mselect');
+        for (var i = 0; i < currentSelected.length; i++) {
+          if (currentSelected[i].id === 'chocoTopNavItem') continue;
+          var computed = window.getComputedStyle ? window.getComputedStyle(currentSelected[i]) : null;
+          if (computed && computed.backgroundColor && computed.backgroundColor !== 'rgba(0, 0, 0, 0)' && computed.backgroundColor !== 'transparent') {
+            activeBg = computed.backgroundColor;
+          }
+          var iconChild = currentSelected[i].querySelector('svg, i, span');
+          var iconComputed = iconChild && window.getComputedStyle ? window.getComputedStyle(iconChild) : computed;
+          if (iconComputed && iconComputed.color && iconComputed.color !== 'rgb(255, 255, 255)') {
+            activeColor = iconComputed.color;
+          }
+          currentSelected[i].setAttribute('data-choco-was-selected', '1');
+          currentSelected[i].classList.remove('mselect');
+        }
+      }
+      navItem.style.background = activeBg;
+      navItem.style.color = activeColor;
       navItem.setAttribute('aria-current', 'page');
     }
+
+    panel.style.display = 'flex';
   };
 
   obj.onWebUIStartupEnd = function () {
@@ -577,6 +774,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     var navHost = anchor ? anchor.parentElement : null;
     if (anchor && navHost) {
+      var anchorRect = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+      var itemHeight = anchorRect && anchorRect.height >= 36 && anchorRect.height <= 80 ? Math.round(anchorRect.height) : 54;
+
       var btn = document.createElement('button');
       btn.id = 'chocoTopNavItem';
       btn.type = 'button';
@@ -586,13 +786,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       btn.style.alignItems = 'center';
       btn.style.justifyContent = 'center';
       btn.style.width = '100%';
-      btn.style.height = '44px';
-      btn.style.flex = '0 0 44px';
-      btn.style.margin = '4px 0';
+      btn.style.height = itemHeight + 'px';
+      btn.style.flex = '0 0 ' + itemHeight + 'px';
+      btn.style.margin = '0';
       btn.style.padding = '0';
       btn.style.background = 'transparent';
       btn.style.border = '0';
-      btn.style.borderRadius = '4px';
+      btn.style.borderRadius = '0';
       btn.style.color = '#ffffff';
       btn.style.cursor = 'pointer';
       btn.style.boxSizing = 'border-box';
@@ -601,8 +801,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
       var svgNS = 'http://www.w3.org/2000/svg';
       var icon = document.createElementNS(svgNS, 'svg');
-      icon.setAttribute('width', '24');
-      icon.setAttribute('height', '24');
+      icon.setAttribute('width', '26');
+      icon.setAttribute('height', '26');
       icon.setAttribute('viewBox', '0 0 24 24');
       icon.setAttribute('fill', 'none');
       icon.setAttribute('aria-hidden', 'true');
@@ -611,13 +811,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       var hex = document.createElementNS(svgNS, 'path');
       hex.setAttribute('d', 'M12 3L20 7.5V16.5L12 21L4 16.5V7.5L12 3Z');
       hex.setAttribute('stroke', 'currentColor');
-      hex.setAttribute('stroke-width', '1.8');
+      hex.setAttribute('stroke-width', '2');
       hex.setAttribute('stroke-linejoin', 'round');
 
       var inner = document.createElementNS(svgNS, 'path');
       inner.setAttribute('d', 'M4 7.5L12 12L20 7.5M12 12V21');
       inner.setAttribute('stroke', 'currentColor');
-      inner.setAttribute('stroke-width', '1.8');
+      inner.setAttribute('stroke-width', '2');
       inner.setAttribute('stroke-linejoin', 'round');
 
       icon.appendChild(hex);
@@ -626,7 +826,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
       btn.onmouseenter = function () {
         if (btn.getAttribute('aria-current') !== 'page') {
-          btn.style.background = 'rgba(255,255,255,0.1)';
+          btn.style.background = 'rgba(255,255,255,0.12)';
         }
       };
       btn.onmouseleave = function () {
@@ -647,12 +847,12 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       }
 
       // Hide the Chocolatey panel when the user clicks any native MeshCentral nav link
-      var siblingLinks = navHost.querySelectorAll('a, div[onclick]');
+      var siblingLinks = navHost.querySelectorAll('a, div[onclick], button');
       for (var i = 0; i < siblingLinks.length; i++) {
         var el = siblingLinks[i];
         if (el.id === 'chocoTopNavItem') continue;
         el.addEventListener('click', function () {
-          pluginHandler['choco'].chocoHideTab();
+          pluginHandler['choco'].chocoHideTab(false);
         });
       }
     } else {
@@ -715,4 +915,3 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   return obj;
 };
-
