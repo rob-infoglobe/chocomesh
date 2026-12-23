@@ -14,6 +14,11 @@ https://github.com/rob-infoglobe/chocomesh/raw/main/config.json
 
 > **Tip:** Because this repository also hosts the web preview console (`"type": "module"` in the root `package.json`), use the packaged `choco-meshcentral-plugin.zip` from the **GitHub Actions / Releases** tab (built by `.github/workflows/release-plugin.yml`) or copy only `config.json`, `choco.js`, `modules_meshcore/`, `views/`, `scheduler.json`, and `plugin/package.json` (renamed to `package.json`) into `meshcentral-data/plugins/choco/`.
 
+## Where the Interface Appears in MeshCentral
+
+- **Top-level "Chocolatey" tab**: Injected directly into MeshCentral's main navigation sidebar via `onWebUIStartupEnd` so you can open bulk deployment, live logs, and schedules without navigating into **My Server -> Plugins**.
+- **Per-device "Chocolatey" tab**: Registered on every Windows device view via `pluginHandler.registerPluginTab` right beside *General*, *Desktop*, *Terminal*, and *Files*, pre-targeted to that device.
+
 ## Included Files
 
 - `config.json` — MeshCentral plugin manifest and default settings (SMTP, bootstrap URL, concurrency).

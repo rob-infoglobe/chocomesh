@@ -154,6 +154,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   obj.sseClients = new Set();
   obj.schedulerTimer = null;
   obj.lastMinuteStamp = '';
+  obj.exports = ['onWebUIStartupEnd', 'onDeviceRefreshEnd', 'chocoOpenTab', 'chocoHideTab'];
 
   function ensureDataDir() {
     if (!fs.existsSync(obj.dataDir)) {
@@ -509,9 +510,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (view === 'schedules') {
       return res.json({ schedules: loadSchedules() });
     }
+    const rawNodeId = typeof req.query.nodeId === 'string' ? req.query.nodeId.slice(0, 128) : '';
+    const isEmbed = req.query.embed === '1';
     return res.render(obj.VIEWS + 'choco', {
       title: ${JSON.stringify(meta.name)},
       shortName: PLUGIN_SHORT_NAME,
+      preselectedNodeId: rawNodeId,
+      isEmbed: isEmbed,
       schedules: JSON.stringify(loadSchedules()),
     });
   };
@@ -541,6 +546,196 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     }
 
     return res.status(400).json({ error: 'Unknown plugin action' });
+  };
+
+  // Browser-side Web UI hooks serialized by MeshCentral via obj.exports.
+  // Each function must remain self-contained (no server closures or require()).
+  obj.chocoHideTab = function () {
+    var panel = document.getElementById('chocoMainTabPanel');
+    if (panel) panel.style.display = 'none';
+    var navItem = document.getElementById('chocoTopNavItem');
+    if (navItem) {
+      navItem.classList.remove('active', 'mselect', 'selected');
+      navItem.setAttribute('aria-current', 'false');
+    }
+  };
+
+  obj.chocoOpenTab = function (nodeId) {
+    var hostContainer =
+      document.getElementById('MainSub') ||
+      document.getElementById('container') ||
+      document.getElementById('column_l') ||
+      document.body;
+
+    var panel = document.getElementById('chocoMainTabPanel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'chocoMainTabPanel';
+      panel.style.position = 'fixed';
+      panel.style.top = '0';
+      panel.style.right = '0';
+      panel.style.bottom = '0';
+      panel.style.left = '0';
+      panel.style.zIndex = '40';
+      panel.style.background = '#f8fafc';
+      panel.style.display = 'flex';
+      panel.style.flexDirection = 'column';
+
+      var rect = hostContainer.getBoundingClientRect ? hostContainer.getBoundingClientRect() : null;
+      if (hostContainer !== document.body && rect && rect.left > 40) {
+        panel.style.left = Math.round(rect.left) + 'px';
+        panel.style.top = Math.round(rect.top) + 'px';
+      }
+
+      var header = document.createElement('div');
+      header.style.display = 'flex';
+      header.style.alignItems = 'center';
+      header.style.justifyContent = 'space-between';
+      header.style.padding = '8px 16px';
+      header.style.background = '#0f172a';
+      header.style.color = '#ffffff';
+      header.style.fontFamily = 'system-ui, -apple-system, sans-serif';
+      header.style.fontSize = '13px';
+
+      var title = document.createElement('span');
+      title.textContent = 'Chocolatey Software Deploy';
+      title.style.fontWeight = '600';
+
+      var closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = 'Back to MeshCentral';
+      closeBtn.style.background = '#1e293b';
+      closeBtn.style.color = '#e2e8f0';
+      closeBtn.style.border = '1px solid #334155';
+      closeBtn.style.borderRadius = '6px';
+      closeBtn.style.padding = '4px 10px';
+      closeBtn.style.fontSize = '12px';
+      closeBtn.style.cursor = 'pointer';
+      closeBtn.onclick = function () {
+        pluginHandler['${shortName}'].chocoHideTab();
+      };
+
+      header.appendChild(title);
+      header.appendChild(closeBtn);
+
+      var frame = document.createElement('iframe');
+      frame.id = 'chocoMainTabFrame';
+      frame.style.border = '0';
+      frame.style.width = '100%';
+      frame.style.flex = '1';
+
+      panel.appendChild(header);
+      panel.appendChild(frame);
+      document.body.appendChild(panel);
+    }
+
+    var targetFrame = document.getElementById('chocoMainTabFrame');
+    var query = '/pluginadmin.ashx?pin=${shortName}&embed=1';
+    if (nodeId) {
+      query += '&nodeId=' + encodeURIComponent(nodeId);
+    }
+    if (targetFrame && targetFrame.getAttribute('data-src') !== query) {
+      targetFrame.src = query;
+      targetFrame.setAttribute('data-src', query);
+    }
+
+    panel.style.display = 'flex';
+    var navItem = document.getElementById('chocoTopNavItem');
+    if (navItem) {
+      navItem.classList.add('active');
+      navItem.setAttribute('aria-current', 'page');
+    }
+  };
+
+  obj.onWebUIStartupEnd = function () {
+    if (document.getElementById('chocoTopNavItem')) return;
+
+    // Locate an existing MeshCentral top-level navigation item to clone its exact theme styles
+    var anchor =
+      document.querySelector('#MainLeft a[onclick*="go(4)"]') ||
+      document.querySelector('#MainLeft a[onclick*="go(1)"]') ||
+      document.querySelector('#LeftMenuMyServer') ||
+      document.querySelector('a[onclick*="go(4)"]');
+
+    var navHost = anchor ? anchor.parentElement : null;
+    if (anchor && navHost) {
+      var item = anchor.cloneNode(false);
+      item.id = 'chocoTopNavItem';
+      item.removeAttribute('onclick');
+      if (item.tagName === 'A') {
+        item.setAttribute('href', '#chocolatey');
+      }
+      item.textContent = 'Chocolatey';
+      item.title = 'Open Chocolatey Software Deploy';
+      item.style.cursor = 'pointer';
+      item.onclick = function (evt) {
+        if (evt && evt.preventDefault) evt.preventDefault();
+        pluginHandler['${shortName}'].chocoOpenTab();
+        return false;
+      };
+      navHost.appendChild(item);
+
+      // Hide the Chocolatey panel when the user clicks any native MeshCentral nav link
+      var siblingLinks = navHost.querySelectorAll('a, div[onclick]');
+      for (var i = 0; i < siblingLinks.length; i++) {
+        var el = siblingLinks[i];
+        if (el.id === 'chocoTopNavItem') continue;
+        el.addEventListener('click', function () {
+          pluginHandler['${shortName}'].chocoHideTab();
+        });
+      }
+    } else {
+      // Fallback: place a compact fixed top-right tab button if a custom theme removes MainLeft
+      var fallbackBtn = document.createElement('button');
+      fallbackBtn.id = 'chocoTopNavItem';
+      fallbackBtn.type = 'button';
+      fallbackBtn.textContent = 'Chocolatey';
+      fallbackBtn.style.position = 'fixed';
+      fallbackBtn.style.top = '10px';
+      fallbackBtn.style.right = '14px';
+      fallbackBtn.style.zIndex = '35';
+      fallbackBtn.style.background = '#1d4ed8';
+      fallbackBtn.style.color = '#ffffff';
+      fallbackBtn.style.border = '0';
+      fallbackBtn.style.borderRadius = '6px';
+      fallbackBtn.style.padding = '6px 12px';
+      fallbackBtn.style.fontSize = '12px';
+      fallbackBtn.style.fontWeight = '600';
+      fallbackBtn.style.cursor = 'pointer';
+      fallbackBtn.onclick = function () {
+        pluginHandler['${shortName}'].chocoOpenTab();
+      };
+      document.body.appendChild(fallbackBtn);
+    }
+  };
+
+  obj.onDeviceRefreshEnd = function () {
+    if (typeof pluginHandler === 'undefined' || typeof currentNode === 'undefined' || !currentNode) return;
+    if (typeof pluginHandler.registerPluginTab === 'function') {
+      pluginHandler.registerPluginTab({
+        tabTitle: 'Chocolatey',
+        tabId: 'plugin-${shortName}-tab',
+      });
+    }
+    var container = document.getElementById('plugin-${shortName}-tab');
+    if (!container) return;
+
+    var nodeId = currentNode._id || '';
+    var existingFrame = container.querySelector('iframe');
+    var expectedSrc = '/pluginadmin.ashx?pin=${shortName}&embed=1&nodeId=' + encodeURIComponent(nodeId);
+    if (existingFrame && existingFrame.getAttribute('data-src') === expectedSrc) return;
+
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+
+    var frame = document.createElement('iframe');
+    frame.style.border = '0';
+    frame.style.width = '100%';
+    frame.style.minHeight = '540px';
+    frame.src = expectedSrc;
+    frame.setAttribute('data-src', expectedSrc);
+    container.appendChild(frame);
   };
 
   return obj;
@@ -743,7 +938,7 @@ module.exports = { consoleaction };
   <div class="card">
     <div class="row">
       <input id="pkgInput" type="text" placeholder="Package IDs (comma-separated, e.g. 7zip,googlechrome)" />
-      <input id="nodeInput" type="text" placeholder="Target MeshCentral Node IDs" />
+      <input id="nodeInput" type="text" value="{{preselectedNodeId}}" placeholder="Target MeshCentral Node IDs" />
       <label><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
       <button id="deployBtn" type="button">Deploy Packages</button>
     </div>
@@ -796,6 +991,13 @@ In MeshCentral, open **My Server -> Plugins -> Add Plugin** and paste the plugin
 \`\`\`
 ${repoUrl}/raw/main/config.json
 \`\`\`
+
+> **Tip:** Because this repository also hosts the web preview console (\`"type": "module"\` in the root \`package.json\`), use the packaged \`${shortName}-meshcentral-plugin.zip\` from the **GitHub Actions / Releases** tab (built by \`.github/workflows/release-plugin.yml\`) or copy only \`config.json\`, \`${shortName}.js\`, \`modules_meshcore/\`, \`views/\`, \`scheduler.json\`, and \`plugin/package.json\` (renamed to \`package.json\`) into \`meshcentral-data/plugins/${shortName}/\`.
+
+## Where the Interface Appears in MeshCentral
+
+- **Top-level "Chocolatey" tab**: Injected directly into MeshCentral's main navigation sidebar via \`onWebUIStartupEnd\` so you can open bulk deployment, live logs, and schedules without navigating into **My Server -> Plugins**.
+- **Per-device "Chocolatey" tab**: Registered on every Windows device view via \`pluginHandler.registerPluginTab\` right beside *General*, *Desktop*, *Terminal*, and *Files*, pre-targeted to that device.
 
 ## Included Files
 

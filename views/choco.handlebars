@@ -17,7 +17,7 @@
   <div class="card">
     <div class="row">
       <input id="pkgInput" type="text" placeholder="Package IDs (comma-separated, e.g. 7zip,googlechrome)" />
-      <input id="nodeInput" type="text" placeholder="Target MeshCentral Node IDs" />
+      <input id="nodeInput" type="text" value="{{preselectedNodeId}}" placeholder="Target MeshCentral Node IDs" />
       <label><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
       <button id="deployBtn" type="button">Deploy Packages</button>
     </div>
