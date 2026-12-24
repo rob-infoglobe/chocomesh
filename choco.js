@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.3.5
+ * Version: 1.3.6
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -695,7 +695,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       runSchedulerTick();
       watchJobTimeouts();
     }, 30000);
-    logDebug('v1.3.5 initialized');
+    logDebug('v1.3.6 initialized');
   };
 
   function saveSmtpSettings(smtpInput) {
@@ -812,7 +812,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       });
     }
 
-    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.5' } }, (apiRes) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.6' } }, (apiRes) => {
       if (apiRes.statusCode !== 200) {
         apiRes.resume();
         return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
@@ -924,7 +924,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
-      version: "1.3.5",
+      version: "1.3.6",
       preselectedNodeId: rawNodeId,
       preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,
@@ -1064,21 +1064,61 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (navItem) {
       var origBg = navItem.getAttribute('data-choco-orig-bg') || 'transparent';
       var origColor = navItem.getAttribute('data-choco-orig-color') || '#ffffff';
+      var origRadius = navItem.getAttribute('data-choco-orig-radius') || '0';
+      var origMarginLeft = navItem.getAttribute('data-choco-orig-ml') || '0';
+      var origMarginRight = navItem.getAttribute('data-choco-orig-mr') || '0';
+      var origWidth = navItem.getAttribute('data-choco-orig-width') || '100%';
       navItem.style.background = origBg;
       navItem.style.color = origColor;
+      navItem.style.borderRadius = origRadius;
+      navItem.style.boxShadow = 'none';
+      navItem.style.marginLeft = origMarginLeft;
+      navItem.style.marginRight = origMarginRight;
+      navItem.style.width = origWidth;
       navItem.setAttribute('aria-current', 'false');
     }
-    // Restore previous MeshCentral active tab only when closing via the Back button;
-    // when clicking another native tab, let MeshCentral own the new selection.
-    var scope = (navItem && navItem.closest && navItem.closest('#MainLeft, #LeftMenu, #MainMenu, #TopMenu, #masthead, nav, table')) || (navItem && navItem.parentElement);
-    if (scope) {
-      var prev = scope.querySelectorAll('[data-choco-was-selected="1"]');
-      for (var i = 0; i < prev.length; i++) {
-        if (restorePrevious !== false) {
-          prev[i].classList.add('mselect');
-        }
-        prev[i].removeAttribute('data-choco-was-selected');
+    // Restore the previously selected native tab's original classes/styles so Back
+    // returns to it and capture-phase clicks on another tab let MeshCentral transition cleanly.
+    var prev = document.querySelectorAll('[data-choco-was-selected="1"]');
+    for (var i = 0; i < prev.length; i++) {
+      var el = prev[i];
+      if (el.hasAttribute('data-choco-orig-class')) {
+        el.className = el.getAttribute('data-choco-orig-class');
+        el.removeAttribute('data-choco-orig-class');
       }
+      if (el.hasAttribute('data-choco-orig-bg-imp')) {
+        el.style.removeProperty('background');
+        el.style.removeProperty('background-color');
+        el.style.removeProperty('color');
+        el.style.removeProperty('box-shadow');
+        el.removeAttribute('data-choco-orig-bg-imp');
+      }
+      if (el.hasAttribute('data-choco-orig-style')) {
+        var origStyle = el.getAttribute('data-choco-orig-style');
+        if (origStyle) el.setAttribute('style', origStyle);
+        else el.removeAttribute('style');
+        el.removeAttribute('data-choco-orig-style');
+      }
+      if (restorePrevious !== false && el.classList && el.getAttribute('data-choco-had-mselect') === '1') {
+        el.classList.add('mselect');
+      }
+      el.removeAttribute('data-choco-had-mselect');
+      el.removeAttribute('data-choco-was-selected');
+    }
+    var prevIcons = document.querySelectorAll('[data-choco-icon-saved="1"]');
+    for (var j = 0; j < prevIcons.length; j++) {
+      var ic = prevIcons[j];
+      if (ic.hasAttribute('data-choco-orig-icon-class')) {
+        ic.setAttribute('class', ic.getAttribute('data-choco-orig-icon-class'));
+        ic.removeAttribute('data-choco-orig-icon-class');
+      }
+      if (ic.hasAttribute('data-choco-orig-icon-style')) {
+        var icStyle = ic.getAttribute('data-choco-orig-icon-style');
+        if (icStyle) ic.setAttribute('style', icStyle);
+        else ic.removeAttribute('style');
+        ic.removeAttribute('data-choco-orig-icon-style');
+      }
+      ic.removeAttribute('data-choco-icon-saved');
     }
   };
 
@@ -1216,30 +1256,162 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       targetFrame.setAttribute('data-src', query);
     }
 
-    // Match MeshCentral's native selected tab look (light slate bg, deep blue icon/text, zero radius on left rail)
-    if (navItem) {
-      var activeBg = '#e8edf3';
+    // Match MeshCentral's native selected tab look (exact bg, icon color, rounded left corners)
+    // and unselect whichever native tab was previously active.
+    if (navItem && navItem.getAttribute('aria-current') !== 'page') {
+      var activeBg = '#ffffff';
       var activeColor = '#0c3b73';
+      var activeRadius = mode === 'left' ? '6px 0 0 6px' : '4px 4px 0 0';
+      var activeShadow = 'none';
+      var activeML = '';
+      var activeMR = '';
+      var activeWidth = '';
+
+      function parseRgba(str) {
+        if (!str || str === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+        var m = String(str).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+        if (!m) return { r: 0, g: 0, b: 0, a: 0 };
+        return {
+          r: parseInt(m[1], 10),
+          g: parseInt(m[2], 10),
+          b: parseInt(m[3], 10),
+          a: m[4] === undefined ? 1 : parseFloat(m[4]),
+        };
+      }
+
+      function luminance(c) {
+        return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+      }
+
       var scope = (navItem.closest && navItem.closest('#MainLeft, #LeftMenu, #MainMenu, #TopMenu, #masthead, nav, table')) || navItem.parentElement;
       if (scope) {
-        var currentSelected = scope.querySelectorAll('.mselect');
-        for (var i = 0; i < currentSelected.length; i++) {
-          if (currentSelected[i].id === 'chocoTopNavItem') continue;
-          var computed = window.getComputedStyle ? window.getComputedStyle(currentSelected[i]) : null;
-          if (computed && computed.backgroundColor && computed.backgroundColor !== 'rgba(0, 0, 0, 0)' && computed.backgroundColor !== 'transparent') {
-            activeBg = computed.backgroundColor;
+        var hostParent = navItem.parentElement || scope;
+        var hostBg = window.getComputedStyle ? parseRgba(window.getComputedStyle(hostParent).backgroundColor) : { r: 0, g: 51, b: 102, a: 1 };
+        var scopeBg = window.getComputedStyle ? parseRgba(window.getComputedStyle(scope).backgroundColor) : hostBg;
+        var railBg = hostBg.a > 0.2 ? hostBg : scopeBg;
+
+        // Collect all clickable nav candidates inside the same menu container
+        var candidateList = [];
+        var seen = [];
+        function addCandidate(el) {
+          if (!el || el.nodeType !== 1 || el === navItem || el.id === 'chocoTopNavItem') return;
+          if (seen.indexOf(el) >= 0) return;
+          seen.push(el);
+          candidateList.push(el);
+        }
+        var siblings = hostParent.children || [];
+        for (var s = 0; s < siblings.length; s++) addCandidate(siblings[s]);
+        var known = scope.querySelectorAll('.mselect, .lmselect, .selected, .active, .leftbarSelected, #LeftMenuMyDevices, #LeftMenuMyEvents, #LeftMenuMyUsers, #LeftMenuMyFiles, #LeftMenuMyServer, #MainMenuMyDevices, #MainMenuMyEvents, #MainMenuMyUsers, #MainMenuMyFiles, #MainMenuMyServer');
+        for (var k = 0; k < known.length; k++) addCandidate(known[k]);
+
+        var selectedEls = [];
+        var unselectedRef = null;
+        var classSelRe = /\b(mselect|lmselect|leftMenuSelect|leftbarSelected|mainMenuSelect|selected|active)\b/i;
+
+        for (var c = 0; c < candidateList.length; c++) {
+          var cand = candidateList[c];
+          var cs = window.getComputedStyle ? window.getComputedStyle(cand) : null;
+          var bg = cs ? parseRgba(cs.backgroundColor) : { r: 0, g: 0, b: 0, a: 0 };
+          var diffFromRail = bg.a > 0.2 && (
+            railBg.a <= 0.2 ||
+            Math.abs(bg.r - railBg.r) + Math.abs(bg.g - railBg.g) + Math.abs(bg.b - railBg.b) > 60
+          );
+          var isSel = classSelRe.test(cand.className || '') || (diffFromRail && (mode !== 'left' || luminance(bg) > 150));
+          if (isSel) {
+            selectedEls.push(cand);
+          } else if (!unselectedRef && cand.parentElement === hostParent) {
+            unselectedRef = cand;
           }
-          var iconChild = currentSelected[i].querySelector('svg, i, span');
-          var iconComputed = iconChild && window.getComputedStyle ? window.getComputedStyle(iconChild) : computed;
-          if (iconComputed && iconComputed.color && iconComputed.color !== 'rgb(255, 255, 255)') {
-            activeColor = iconComputed.color;
+        }
+
+        if (selectedEls.length > 0) {
+          var primary = selectedEls[0];
+          var pcs = window.getComputedStyle ? window.getComputedStyle(primary) : null;
+          if (pcs) {
+            var pbg = parseRgba(pcs.backgroundColor);
+            if (pbg.a > 0.2) activeBg = pcs.backgroundColor;
+            var iconChild = primary.querySelector('svg, i, span');
+            var ics = iconChild && window.getComputedStyle ? window.getComputedStyle(iconChild) : pcs;
+            var pColor = parseRgba(ics.color);
+            if (pColor.a > 0.2 && luminance(pColor) < 200) activeColor = ics.color;
+            var tl = pcs.borderTopLeftRadius || '0px';
+            var tr = pcs.borderTopRightRadius || '0px';
+            var br = pcs.borderBottomRightRadius || '0px';
+            var bl = pcs.borderBottomLeftRadius || '0px';
+            if (tl !== '0px' || tr !== '0px' || br !== '0px' || bl !== '0px') {
+              activeRadius = tl + ' ' + tr + ' ' + br + ' ' + bl;
+            }
+            if (pcs.boxShadow && pcs.boxShadow !== 'none') activeShadow = pcs.boxShadow;
+            if (mode === 'left') {
+              activeML = pcs.marginLeft || '';
+              activeMR = pcs.marginRight || '';
+              if (primary.style && primary.style.width) activeWidth = primary.style.width;
+            }
           }
-          currentSelected[i].setAttribute('data-choco-was-selected', '1');
-          currentSelected[i].classList.remove('mselect');
+
+          var unselCs = unselectedRef && window.getComputedStyle ? window.getComputedStyle(unselectedRef) : null;
+          var unselColor = (unselCs && unselCs.color) ? unselCs.color : '#ffffff';
+          var unselIcon = unselectedRef ? unselectedRef.querySelector('svg, i, span, img') : null;
+          var unselIconClass = unselIcon ? (unselIcon.getAttribute('class') || '') : '';
+          var unselIconStyle = unselIcon ? (unselIcon.getAttribute('style') || '') : '';
+
+          for (var i = 0; i < selectedEls.length; i++) {
+            var el = selectedEls[i];
+            if (el.getAttribute('data-choco-was-selected') === '1') continue;
+            el.setAttribute('data-choco-was-selected', '1');
+            el.setAttribute('data-choco-orig-class', el.className || '');
+            el.setAttribute('data-choco-orig-style', el.getAttribute('style') || '');
+            if (el.classList && el.classList.contains('mselect')) {
+              el.setAttribute('data-choco-had-mselect', '1');
+            }
+
+            if (unselectedRef && typeof unselectedRef.className === 'string' && el.tagName === unselectedRef.tagName) {
+              el.className = unselectedRef.className;
+            } else if (el.classList) {
+              var classes = String(el.className || '').split(/\s+/);
+              for (var ci = 0; ci < classes.length; ci++) {
+                if (classSelRe.test(classes[ci])) el.classList.remove(classes[ci]);
+              }
+            }
+
+            // If still painted opaque/white after class swap (e.g. inline style or ID rule), override cleanly
+            var afterCs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+            var afterBg = afterCs ? parseRgba(afterCs.backgroundColor) : { r: 0, g: 0, b: 0, a: 0 };
+            if (afterBg.a > 0.2 && luminance(afterBg) > 150) {
+              el.setAttribute('data-choco-orig-bg-imp', '1');
+              el.style.setProperty('background', 'transparent', 'important');
+              el.style.setProperty('background-color', 'transparent', 'important');
+              el.style.setProperty('color', unselColor, 'important');
+              el.style.setProperty('box-shadow', 'none', 'important');
+            }
+
+            // Match icon color/class/filter to an unselected sibling when present
+            var elIcon = el.querySelector('svg, i, span, img');
+            if (elIcon && elIcon.getAttribute('data-choco-icon-saved') !== '1') {
+              elIcon.setAttribute('data-choco-icon-saved', '1');
+              elIcon.setAttribute('data-choco-orig-icon-class', elIcon.getAttribute('class') || '');
+              elIcon.setAttribute('data-choco-orig-icon-style', elIcon.getAttribute('style') || '');
+              if (unselIcon && unselIcon.tagName === elIcon.tagName) {
+                if (unselIconClass) elIcon.setAttribute('class', unselIconClass);
+                if (unselIconStyle) elIcon.setAttribute('style', unselIconStyle);
+              }
+              if (elIcon.tagName === 'svg' || elIcon.tagName === 'SVG') {
+                elIcon.style.color = unselColor;
+              }
+            }
+          }
         }
       }
+
       navItem.style.background = activeBg;
       navItem.style.color = activeColor;
+      navItem.style.borderRadius = activeRadius;
+      navItem.style.boxShadow = activeShadow;
+      if (mode === 'left') {
+        if (activeML) navItem.style.marginLeft = activeML;
+        if (activeMR) navItem.style.marginRight = activeMR;
+        if (activeWidth) navItem.style.width = activeWidth;
+      }
       navItem.setAttribute('aria-current', 'page');
     }
 
@@ -1302,9 +1474,11 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         var el = siblings[i];
         if (el.id === 'chocoTopNavItem' || el.getAttribute('data-choco-bound') === '1') continue;
         el.setAttribute('data-choco-bound', '1');
+        // Capture phase ensures we restore the previous native item's class/style
+        // right before MeshCentral's own click handler switches selection.
         el.addEventListener('click', function () {
           pluginHandler['choco'].chocoHideTab(false);
-        });
+        }, true);
       }
     }
 
@@ -1330,6 +1504,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       lBtn.setAttribute('data-choco-mode', 'left');
       lBtn.setAttribute('data-choco-orig-bg', 'transparent');
       lBtn.setAttribute('data-choco-orig-color', '#ffffff');
+      lBtn.setAttribute('data-choco-orig-radius', '6px 0 0 6px');
       lBtn.style.display = 'flex';
       lBtn.style.alignItems = 'center';
       lBtn.style.justifyContent = 'center';
@@ -1340,7 +1515,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       lBtn.style.padding = '0';
       lBtn.style.background = 'transparent';
       lBtn.style.border = '0';
-      lBtn.style.borderRadius = '0';
+      lBtn.style.borderRadius = '6px 0 0 6px';
       lBtn.style.color = '#ffffff';
       lBtn.style.cursor = 'pointer';
       lBtn.style.boxSizing = 'border-box';
@@ -1354,6 +1529,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       lBtn.onmouseenter = function () {
         if (lBtn.getAttribute('aria-current') !== 'page') {
           lBtn.style.background = 'rgba(255,255,255,0.12)';
+          lBtn.style.borderRadius = '6px 0 0 6px';
         }
       };
       lBtn.onmouseleave = function () {

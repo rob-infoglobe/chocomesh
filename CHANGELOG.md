@@ -2,6 +2,12 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.6 — 2026-12-23
+
+- Fixed Left Bar active selection styling so the Chocolatey icon matches MeshCentral's native selected tabs (`#ffffff` background, matching icon color, and rounded left corners `6px 0 0 6px`).
+- Replaced `.mselect`-only detection with dynamic sibling inspection (class + computed background diff) so clicking Chocolatey cleanly unselects the previously active MeshCentral section regardless of theme/version.
+- Restored original tab classes/styles cleanly on Back and on capture-phase clicks when switching directly to another MeshCentral section.
+
 ## 1.3.5 — 2026-12-23
 
 - Fixed an escaping bug in the generated Windows PowerShell runner where `C:\ProgramData\chocolatey\bin\choco.exe` was mangled into `C:ProgramDatachocolatey\x08inchoco.exe`, causing a `Test-Path : Illegal characters in path` CLIXML error.
