@@ -359,10 +359,19 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     const lines = [
       "\$ErrorActionPreference = 'Continue'",
       "\$ProgressPreference = 'SilentlyContinue'",
+      'function Find-ChocoExe {',
+      "  if (\$env:ChocolateyInstall) {",
+      "    \$candidate = Join-Path \$env:ChocolateyInstall 'bin\\\\choco.exe'",
+      '    if (Test-Path -LiteralPath \$candidate) { return \$candidate }',
+      '  }',
+      "  \$defaultPath = 'C:\\\\ProgramData\\\\chocolatey\\\\bin\\\\choco.exe'",
+      '  if (Test-Path -LiteralPath \$defaultPath) { return \$defaultPath }',
+      '  \$cmd = Get-Command choco -ErrorAction SilentlyContinue',
+      '  if (\$cmd -and \$cmd.Source) { return \$cmd.Source }',
+      '  return \$null',
+      '}',
       'try {',
-      "  \$choco = \$null",
-      "  if (Test-Path 'C:\\ProgramData\\chocolatey\\bin\\choco.exe') { \$choco = 'C:\\ProgramData\\chocolatey\\bin\\choco.exe' }",
-      "  elseif (Get-Command choco -ErrorAction SilentlyContinue) { \$choco = (Get-Command choco).Source }",
+      '  \$choco = Find-ChocoExe',
       '  if (-not \$choco) {',
       options.autoBootstrapChoco !== false
         ? [
@@ -370,8 +379,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
             '    Set-ExecutionPolicy Bypass -Scope Process -Force',
             '    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072',
             '    iex ((New-Object System.Net.WebClient).DownloadString(' + psQuote(safeUrl) + '))',
-            "    if (Test-Path 'C:\\ProgramData\\chocolatey\\bin\\choco.exe') { \$choco = 'C:\\ProgramData\\chocolatey\\bin\\choco.exe' }",
-            "    elseif (Get-Command choco -ErrorAction SilentlyContinue) { \$choco = (Get-Command choco).Source }",
+            '    \$choco = Find-ChocoExe',
             "    if (-not \$choco) { Write-Output 'CHOCOMESH_ERROR=Chocolatey bootstrap finished but choco.exe was not found.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; exit 1 }",
             "    Write-Output ('[CHOCO] Chocolatey installed at ' + \$choco)",
           ].join('\\n')
@@ -381,9 +389,18 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       '  }',
       '  \$chocoArgs = @(' + psArgs + ')',
       "  Write-Output ('[CHOCO] Executing as SYSTEM: ' + \$choco + ' ' + (\$chocoArgs -join ' '))",
-      '  & \$choco @chocoArgs 2>&1 | ForEach-Object { Write-Output \$_ }',
+      '  & \$choco @chocoArgs 2>&1 | ForEach-Object {',
+      '    if (\$_ -is [System.Management.Automation.ErrorRecord]) { Write-Output (\$_ | Out-String).Trim() }',
+      '    else { Write-Output "\$_" }',
+      '  }',
       '  \$exitCode = \$LASTEXITCODE',
       '  if (\$null -eq \$exitCode) { \$exitCode = 0 }',
+      '  if (\$exitCode -eq 1603) {',
+      "    \$pendingCbs = Test-Path 'HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Component Based Servicing\\\\RebootPending'",
+      "    \$pendingWu = Test-Path 'HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\WindowsUpdate\\\\Auto Update\\\\RebootRequired'",
+      "    if (\$pendingCbs -or \$pendingWu) { Write-Output '[CHOCO] Hint: Windows has a pending reboot. Reboot this device and retry.' }",
+      "    Write-Output '[CHOCO] Hint: MSI error 1603 usually means a pending reboot, the app is already installed/running (stop its service first), or a local installer restriction. Check C:\\\\ProgramData\\\\chocolatey\\\\logs\\\\chocolatey.log for details.'",
+      '  }',
       "  Write-Output ('CHOCOMESH_EXIT_CODE=' + \$exitCode)",
       '} catch {',
       "  Write-Output ('CHOCOMESH_ERROR=' + \$_.Exception.Message)",
@@ -553,8 +570,27 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   }
 
   function processCommandReplyText(job, machine, rawOutput) {
-    const text = String(rawOutput || '');
-    const lines = text.split(/\\r?\\n/);
+    // Strip PowerShell CLIXML progress/error XML envelopes so stderr displays cleanly
+    const cleaned = String(rawOutput || '')
+      .replace(/#<\\s*CLIXML[\\s\\S]*?(?=<Objs|$)/gi, '')
+      .replace(/<Objs\\b[^>]*>[\\s\\S]*?<\\/Objs>/gi, (block) => {
+        const parts = [];
+        const re = /<S\\s+S="Error">([\\s\\S]*?)<\\/S>/gi;
+        let match;
+        while ((match = re.exec(block)) !== null) {
+          const decoded = match[1]
+            .replace(/_x000D_/gi, '')
+            .replace(/_x000A_/gi, '\\n')
+            .replace(/_x0008_/gi, '')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&')
+            .trim();
+          if (decoded) parts.push(decoded);
+        }
+        return parts.length > 0 ? '\\n' + parts.join('\\n') + '\\n' : '';
+      });
+    const lines = cleaned.split(/\\r?\\n/);
     let exitCode = null;
     let explicitError = null;
     let busyError = false;
@@ -562,6 +598,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed) continue;
+      if (/^[A-Za-z]:\\\\.*>\\s*exit\\s*$/i.test(trimmed)) continue;
       if (trimmed.indexOf('CHOCOMESH_EXIT_CODE=') === 0) {
         const parsed = parseInt(trimmed.slice('CHOCOMESH_EXIT_CODE='.length), 10);
         if (Number.isFinite(parsed)) exitCode = parsed;
@@ -579,7 +616,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       const lower = trimmed.toLowerCase();
       const lvl = lower.indexOf('error') >= 0 || lower.indexOf('fail') >= 0
         ? 'error'
-        : lower.indexOf('warn') >= 0
+        : lower.indexOf('warn') >= 0 || lower.indexOf('[choco] hint:') === 0
           ? 'warn'
           : 'stdout';
       appendJobLog(job, machine.nodeId, machine.hostname, lvl, trimmed);

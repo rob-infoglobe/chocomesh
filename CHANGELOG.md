@@ -2,6 +2,13 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.5 — 2026-12-23
+
+- Fixed an escaping bug in the generated Windows PowerShell runner where `C:\ProgramData\chocolatey\bin\choco.exe` was mangled into `C:ProgramDatachocolatey\x08inchoco.exe`, causing a `Test-Path : Illegal characters in path` CLIXML error.
+- Added `$env:ChocolateyInstall` lookup and `-LiteralPath` checks via a shared `Find-ChocoExe` helper.
+- Added automatic pending-reboot detection and actionable hints when an MSI package exits with code `1603`.
+- Cleaned up PowerShell `ErrorRecord` serialization and stripped raw `<Objs>` CLIXML envelopes and trailing `cmd.exe` `>exit` echo lines from the Live Output Stream.
+
 ## 1.3.4 — 2026-12-23
 
 - Fixed remote deployments staying stuck at `queued` and `Live Output Stream` staying at `Ready. Waiting for deployment output...` by dispatching validated Chocolatey PowerShell scripts through MeshCentral's native `runcommands` protocol (`type: 1, runAsUser: 0, reply: true`) and capturing replies via `hook_processAgentData` (works on every Windows MeshAgent without requiring a custom agent-core rebuild).
