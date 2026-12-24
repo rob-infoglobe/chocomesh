@@ -360,6 +360,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       };
 
       if (ws) {
+        const startEntry = {
+          ts: new Date().toISOString(),
+          hostname,
+          level: 'info',
+          msg: 'Dispatched choco ' + action + ' [' + job.packages.join(', ') + '] to MeshAgent (SYSTEM).',
+        };
+        job.logs.push(startEntry);
         ws.send(JSON.stringify({
           action: 'plugin',
           plugin: PLUGIN_SHORT_NAME,
@@ -369,11 +376,21 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
           packages: job.packages,
           options: job.options,
         }));
+      } else {
+        job.logs.push({
+          ts: new Date().toISOString(),
+          hostname,
+          level: 'error',
+          msg: 'MeshAgent is offline or unreachable.',
+        });
       }
     }
 
     obj.jobs.set(jobId, job);
     broadcastEvent('job_update', job);
+    for (const entry of job.logs) {
+      broadcastEvent('log', { jobId: job.id, nodeId: entry.hostname, entry });
+    }
     checkJobCompletion(job);
     return job;
   }
@@ -722,52 +739,128 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     });
   };
 
-  obj.handleAdminPostReq = function (req, res, user) {
-    var activeUser = resolveUser(req, user);
-    if (!hasAdminAccess(activeUser)) return res.status(403).json({ error: 'Forbidden' });
-    const body = req.body || {};
+  // MeshCentral's /pluginadmin.ashx route may pass req.body as form-urlencoded, raw string/Buffer,
+  // an empty object, or a JSON string mistakenly parsed as a single form key. Parse all formats safely.
+  function parsePostBody(req, callback) {
+    const raw = req && req.body;
+    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) {
+      if (typeof raw.payload === 'string') {
+        try {
+          return callback(JSON.parse(raw.payload));
+        } catch (err) {
+          return callback({});
+        }
+      }
+      if (raw.action) return callback(raw);
+      const keys = Object.keys(raw);
+      if (keys.length === 1 && keys[0].charAt(0) === '{') {
+        try {
+          return callback(JSON.parse(keys[0]));
+        } catch (err) {
+          return callback({});
+        }
+      }
+      if (keys.length > 0) return callback(raw);
+    }
 
-    if (body.action === 'deploy') {
+    if (typeof raw === 'string' && raw.trim()) {
       try {
-        const job = dispatchJob({
-          action: body.command || 'install',
-          nodeIds: body.nodeIds,
-          packages: body.packages,
-          options: body.options,
-          triggeredBy: activeUser.name || activeUser._id,
-        });
-        return res.json({ ok: true, job });
+        return callback(JSON.parse(raw));
       } catch (err) {
-        return res.status(400).json({ error: err.message });
+        const sp = new URLSearchParams(raw);
+        const pl = sp.get('payload');
+        if (pl) {
+          try { return callback(JSON.parse(pl)); } catch (e2) { return callback({}); }
+        }
+        return callback({});
       }
     }
 
-    if (body.action === 'save_schedules' && Array.isArray(body.schedules)) {
-      saveSchedules(body.schedules);
-      return res.json({ ok: true });
+    if (Buffer.isBuffer(raw) && raw.length > 0) {
+      try {
+        return callback(JSON.parse(raw.toString('utf8')));
+      } catch (err) {
+        return callback({});
+      }
     }
 
-    if (body.action === 'save_smtp' && body.smtp) {
-      return res.json({ ok: saveSmtpSettings(body.smtp) });
+    if (req && typeof req.on === 'function' && !req.readableEnded) {
+      let data = '';
+      req.on('data', (chunk) => {
+        if (data.length < 512 * 1024) data += chunk.toString('utf8');
+      });
+      req.on('end', () => {
+        const text = data.trim();
+        if (!text) return callback({});
+        if (text.charAt(0) === '{') {
+          try { return callback(JSON.parse(text)); } catch (err) { return callback({}); }
+        }
+        const sp = new URLSearchParams(text);
+        const pl = sp.get('payload');
+        if (pl) {
+          try { return callback(JSON.parse(pl)); } catch (err) { return callback({}); }
+        }
+        const objOut = {};
+        sp.forEach((v, k) => { objOut[k] = v; });
+        return callback(objOut);
+      });
+      req.on('error', () => callback({}));
+      return;
     }
 
-    if (body.action === 'test_email') {
-      const settings = loadSettings();
-      const smtp = settings.smtp || {};
-      const recipients = Array.isArray(smtp.recipients) ? smtp.recipients : [];
-      if (recipients.length === 0) return res.status(400).json({ error: 'Add at least one recipient address first.' });
-      const fakeJob = {
-        id: 'test-' + crypto.randomBytes(2).toString('hex'),
-        action: 'test_email',
-        packages: ['chocomesh-test'],
-        logs: [{ ts: new Date().toISOString(), hostname: 'TEST-NODE', msg: 'Test notification from ChocoMesh.' }],
-      };
-      return sendFailureEmail(fakeJob, [{ hostname: 'TEST-NODE', exitCode: 0, error: 'Test email verification.' }], true)
-        .then(() => res.json({ ok: true, message: 'Test email dispatched to ' + recipients.join(', ') }))
-        .catch((err) => res.status(500).json({ error: err.message }));
-    }
+    return callback({});
+  }
 
-    return res.status(400).json({ error: 'Unknown plugin action' });
+  obj.handleAdminPostReq = function (req, res, user) {
+    var activeUser = resolveUser(req, user);
+    if (!hasAdminAccess(activeUser)) return res.status(403).json({ error: 'Forbidden' });
+
+    parsePostBody(req, function (parsedBody) {
+      const body = parsedBody && typeof parsedBody === 'object' ? parsedBody : {};
+      const action = body.action || (req.query && req.query.action) || '';
+
+      if (action === 'deploy') {
+        try {
+          const job = dispatchJob({
+            action: body.command || 'install',
+            nodeIds: body.nodeIds,
+            packages: body.packages,
+            options: body.options,
+            triggeredBy: activeUser.name || activeUser._id,
+          });
+          return res.json({ ok: true, job });
+        } catch (err) {
+          return res.status(400).json({ error: err.message });
+        }
+      }
+
+      if (action === 'save_schedules' && Array.isArray(body.schedules)) {
+        saveSchedules(body.schedules);
+        return res.json({ ok: true });
+      }
+
+      if (action === 'save_smtp' && body.smtp) {
+        return res.json({ ok: saveSmtpSettings(body.smtp) });
+      }
+
+      if (action === 'test_email') {
+        const settings = loadSettings();
+        const smtp = settings.smtp || {};
+        const recipients = Array.isArray(smtp.recipients) ? smtp.recipients : [];
+        if (recipients.length === 0) return res.status(400).json({ error: 'Add at least one recipient address first.' });
+        const fakeJob = {
+          id: 'test-' + crypto.randomBytes(2).toString('hex'),
+          action: 'test_email',
+          packages: ['chocomesh-test'],
+          logs: [{ ts: new Date().toISOString(), hostname: 'TEST-NODE', msg: 'Test notification from ChocoMesh.' }],
+        };
+        return sendFailureEmail(fakeJob, [{ hostname: 'TEST-NODE', exitCode: 0, error: 'Test email verification.' }], true)
+          .then(() => res.json({ ok: true, message: 'Test email dispatched to ' + recipients.join(', ') }))
+          .catch((err) => res.status(500).json({ error: err.message }));
+      }
+
+      return res.status(400).json({ error: 'Unknown plugin action' + (action ? ': ' + action : '') });
+    });
   };
 
   // Browser-side Web UI hooks serialized by MeshCentral via obj.exports.
@@ -1245,97 +1338,187 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
   const meshCoreJs = `/**
  * MeshAgent Core Module: ${meta.name} (${shortName})
- * Runs directly on managed Windows endpoints inside MeshAgent.
+ * Runs directly on managed Windows endpoints inside MeshAgent (Duktape ES5 runtime).
  *
- * Capabilities:
- * - Detects choco.exe on PATH or C:\\\\ProgramData\\\\chocolatey\\\\bin\\\\choco.exe
- * - Auto-installs Chocolatey securely via TLS 1.2 if missing
- * - Validates every package ID against strict allowlist regex before spawn()
- * - Streams stdout/stderr chunks in real time to the MeshCentral server
+ * Execution model:
+ * - Written in pure ES5 for full MeshAgent Duktape compatibility (no arrow functions/destructuring)
+ * - Detects choco.exe under ProgramData or on PATH via where.exe
+ * - Auto-installs Chocolatey securely via TLS 1.2 PowerShell bootstrap if missing
+ * - Validates every package ID against strict allowlist regex before execution
+ * - Streams stdout/stderr output and progress back to MeshCentral in real time
  */
 'use strict';
 
-const fs = require('fs');
-const { spawn } = require('child_process');
+var PLUGIN_SHORT_NAME = ${JSON.stringify(shortName)};
+var CHOCO_FALLBACK_PATH = 'C:\\\\ProgramData\\\\chocolatey\\\\bin\\\\choco.exe';
+var PACKAGE_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
-const PLUGIN_SHORT_NAME = ${JSON.stringify(shortName)};
-const CHOCO_FALLBACK_PATH = 'C:\\\\ProgramData\\\\chocolatey\\\\bin\\\\choco.exe';
-const PACKAGE_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
-
-function emitLog(mesh, jobId, level, message) {
-  mesh.SendCommand({
-    action: 'plugin',
-    plugin: PLUGIN_SHORT_NAME,
-    pluginaction: 'choco_log',
-    jobId,
-    level,
-    message: String(message || '').trim(),
-  });
-}
-
-function emitProgress(mesh, jobId, payload) {
-  mesh.SendCommand(
-    Object.assign(
-      {
-        action: 'plugin',
-        plugin: PLUGIN_SHORT_NAME,
-        pluginaction: 'choco_progress',
-        jobId,
-      },
-      payload
-    )
-  );
-}
-
-function findChocoExecutable() {
-  if (fs.existsSync(CHOCO_FALLBACK_PATH)) {
-    return CHOCO_FALLBACK_PATH;
-  }
+function getSender(parent) {
+  if (parent && typeof parent.SendCommand === 'function') return parent;
+  try {
+    var agent = require('MeshAgent');
+    if (agent && typeof agent.SendCommand === 'function') return agent;
+  } catch (e) {}
   return null;
 }
 
-function bootstrapChocolatey(mesh, jobId, bootstrapUrl, callback) {
-  const safeUrl =
-    typeof bootstrapUrl === 'string' && bootstrapUrl.startsWith('https://community.chocolatey.org/')
-      ? bootstrapUrl
-      : 'https://community.chocolatey.org/install.ps1';
+function sendMsg(parent, payload) {
+  var sender = getSender(parent);
+  if (!sender) return;
+  try {
+    sender.SendCommand(payload);
+  } catch (e) {}
+}
 
-  emitProgress(mesh, jobId, { status: 'bootstrapping', progress: 12 });
-  emitLog(mesh, jobId, 'warn', 'Chocolatey not detected. Bootstrapping from ' + safeUrl + ' ...');
-
-  const psScript = [
-    "Set-ExecutionPolicy Bypass -Scope Process -Force;",
-    "[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072;",
-    "iex ((New-Object System.Net.WebClient).DownloadString('" + safeUrl + "'))"
-  ].join(' ');
-
-  const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
-    shell: false,
-    windowsHide: true,
-  });
-
-  proc.stdout.on('data', (chunk) => emitLog(mesh, jobId, 'stdout', chunk.toString()));
-  proc.stderr.on('data', (chunk) => emitLog(mesh, jobId, 'stderr', chunk.toString()));
-  proc.on('close', (code) => {
-    if (code === 0 && findChocoExecutable()) {
-      emitLog(mesh, jobId, 'success', 'Chocolatey installed successfully.');
-      callback(null, findChocoExecutable());
-    } else {
-      callback(new Error('Chocolatey bootstrap exited with code ' + code));
-    }
+function emitLog(parent, jobId, level, message) {
+  var text = String(message || '').trim();
+  if (!text) return;
+  sendMsg(parent, {
+    action: 'plugin',
+    plugin: PLUGIN_SHORT_NAME,
+    pluginaction: 'choco_log',
+    jobId: jobId,
+    level: level,
+    message: text
   });
 }
 
-function runChocoCommand(mesh, jobId, chocoPath, command, packages, options) {
-  const args = [];
+function emitProgress(parent, jobId, status, progress, exitCode, error) {
+  var msg = {
+    action: 'plugin',
+    plugin: PLUGIN_SHORT_NAME,
+    pluginaction: 'choco_progress',
+    jobId: jobId,
+    status: status,
+    progress: progress
+  };
+  if (exitCode !== undefined && exitCode !== null) msg.exitCode = exitCode;
+  if (error) msg.error = String(error);
+  sendMsg(parent, msg);
+}
+
+function findChocoSync() {
+  try {
+    var fs = require('fs');
+    if (fs.existsSync(CHOCO_FALLBACK_PATH)) return CHOCO_FALLBACK_PATH;
+    if (typeof process !== 'undefined' && process.env && process.env.ALLUSERSPROFILE) {
+      var candidate = process.env.ALLUSERSPROFILE + '\\\\chocolatey\\\\bin\\\\choco.exe';
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function findChocoExecutable(callback) {
+  var syncPath = findChocoSync();
+  if (syncPath) return callback(syncPath);
+  try {
+    var cp = require('child_process');
+    var proc = cp.execFile('where.exe', ['choco'], { windowsHide: true }, function (err, stdout) {
+      if (!err && stdout) {
+        var first = String(stdout).split(/\\r?\\n/)[0].trim();
+        if (first) return callback(first);
+      }
+      callback(null);
+    });
+    if (!proc) callback(null);
+  } catch (e) {
+    callback(null);
+  }
+}
+
+function runProcess(parent, jobId, cmd, args, onClose) {
+  var cp = require('child_process');
+  var progress = 35;
+  var proc;
+  try {
+    if (typeof cp.spawn === 'function') {
+      proc = cp.spawn(cmd, args, { shell: false, windowsHide: true });
+      if (proc.stdout && typeof proc.stdout.on === 'function') {
+        proc.stdout.on('data', function (chunk) {
+          emitLog(parent, jobId, 'stdout', chunk.toString());
+          progress = Math.min(92, progress + 6);
+          emitProgress(parent, jobId, 'running', progress);
+        });
+      }
+      if (proc.stderr && typeof proc.stderr.on === 'function') {
+        proc.stderr.on('data', function (chunk) {
+          emitLog(parent, jobId, 'stderr', chunk.toString());
+        });
+      }
+      proc.on('error', function (err) {
+        onClose(-1, err ? err.message : 'Process spawn error');
+      });
+      proc.on('close', function (code) {
+        onClose(typeof code === 'number' ? code : -1, null);
+      });
+      return;
+    }
+  } catch (e) {}
+
+  try {
+    cp.execFile(cmd, args, { windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, function (err, stdout, stderr) {
+      if (stdout) emitLog(parent, jobId, 'stdout', stdout.toString());
+      if (stderr) emitLog(parent, jobId, 'stderr', stderr.toString());
+      if (err) {
+        var code = typeof err.code === 'number' ? err.code : 1;
+        return onClose(code, err.message);
+      }
+      onClose(0, null);
+    });
+  } catch (e2) {
+    onClose(-1, e2 ? e2.message : 'Unable to execute command');
+  }
+}
+
+function bootstrapChocolatey(parent, jobId, bootstrapUrl, callback) {
+  var safeUrl =
+    typeof bootstrapUrl === 'string' && bootstrapUrl.indexOf('https://community.chocolatey.org/') === 0
+      ? bootstrapUrl
+      : 'https://community.chocolatey.org/install.ps1';
+
+  emitProgress(parent, jobId, 'bootstrapping', 12);
+  emitLog(parent, jobId, 'warn', 'Chocolatey not detected. Bootstrapping from ' + safeUrl + ' ...');
+
+  var psScript =
+    'Set-ExecutionPolicy Bypass -Scope Process -Force; ' +
+    '[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; ' +
+    "iex ((New-Object System.Net.WebClient).DownloadString('" + safeUrl + "'))";
+
+  runProcess(
+    parent,
+    jobId,
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+    function (code, errMsg) {
+      if (code === 0) {
+        findChocoExecutable(function (found) {
+          if (found) {
+            emitLog(parent, jobId, 'success', 'Chocolatey installed at ' + found);
+            callback(null, found);
+          } else {
+            callback(new Error('Chocolatey bootstrap finished but choco.exe was not found.'));
+          }
+        });
+      } else {
+        callback(new Error(errMsg || ('Chocolatey bootstrap exited with code ' + code)));
+      }
+    }
+  );
+}
+
+function runChocoCommand(parent, jobId, chocoPath, command, packages, options) {
+  var args = [];
+  var i;
   if (command === 'upgrade_all') {
     args.push('upgrade', 'all');
   } else {
-    const verb = command === 'upgrade' ? 'upgrade' : command === 'uninstall' ? 'uninstall' : 'install';
+    var verb = command === 'upgrade' ? 'upgrade' : (command === 'uninstall' ? 'uninstall' : 'install');
     args.push(verb);
-    for (const pkg of packages) {
+    for (i = 0; i < packages.length; i++) {
+      var pkg = String(packages[i] || '').trim();
       if (!PACKAGE_ID_REGEX.test(pkg)) {
-        emitProgress(mesh, jobId, { status: 'failed', progress: 100, exitCode: 1, error: 'Invalid package ID rejected: ' + pkg });
+        emitProgress(parent, jobId, 'failed', 100, 1, 'Invalid package ID rejected: ' + pkg);
         return;
       }
       args.push(pkg);
@@ -1346,78 +1529,59 @@ function runChocoCommand(mesh, jobId, chocoPath, command, packages, options) {
   if (options.noProgress !== false) args.push('--no-progress');
   if (options.ignoreChecksums) args.push('--ignore-checksums');
 
-  if (Array.isArray(options.excludedPackages) && options.excludedPackages.length > 0 && command === 'upgrade_all') {
-    const safeExcludes = options.excludedPackages.filter((id) => PACKAGE_ID_REGEX.test(id));
-    if (safeExcludes.length > 0) {
-      args.push('--except=' + safeExcludes.join(','));
+  if (command === 'upgrade_all' && options.excludedPackages && options.excludedPackages.length > 0) {
+    var safeExcludes = [];
+    for (i = 0; i < options.excludedPackages.length; i++) {
+      var ex = String(options.excludedPackages[i] || '').trim();
+      if (PACKAGE_ID_REGEX.test(ex)) safeExcludes.push(ex);
     }
+    if (safeExcludes.length > 0) args.push('--except=' + safeExcludes.join(','));
   }
 
-  emitProgress(mesh, jobId, { status: 'running', progress: 35 });
-  emitLog(mesh, jobId, 'info', 'Executing: choco ' + args.join(' '));
+  emitProgress(parent, jobId, 'running', 35);
+  emitLog(parent, jobId, 'info', 'Executing as SYSTEM: "' + chocoPath + '" ' + args.join(' '));
 
-  const proc = spawn(chocoPath, args, { shell: false, windowsHide: true });
-
-  let progress = 35;
-  proc.stdout.on('data', (chunk) => {
-    const text = chunk.toString();
-    emitLog(mesh, jobId, 'stdout', text);
-    progress = Math.min(92, progress + 6);
-    emitProgress(mesh, jobId, { status: 'running', progress });
-  });
-
-  proc.stderr.on('data', (chunk) => {
-    emitLog(mesh, jobId, 'stderr', chunk.toString());
-  });
-
-  proc.on('close', (code) => {
+  runProcess(parent, jobId, chocoPath, args, function (code, errMsg) {
     if (code === 0 || code === 3010 || code === 1641) {
-      emitLog(mesh, jobId, 'success', 'Command completed with exit code ' + code + (code === 3010 ? ' (reboot required).' : '.'));
-      emitProgress(mesh, jobId, { status: 'completed', progress: 100, exitCode: code });
+      emitLog(parent, jobId, 'success', 'Command completed with exit code ' + code + (code === 3010 ? ' (reboot required).' : '.'));
+      emitProgress(parent, jobId, 'completed', 100, code, null);
     } else {
-      emitLog(mesh, jobId, 'error', 'Command failed with exit code ' + code);
-      emitProgress(mesh, jobId, {
-        status: 'failed',
-        progress: 100,
-        exitCode: code,
-        error: 'Chocolatey exited with code ' + code,
-      });
+      var msg = errMsg || ('Chocolatey exited with code ' + code);
+      emitLog(parent, jobId, 'error', msg);
+      emitProgress(parent, jobId, 'failed', 100, code, msg);
     }
   });
 }
 
 function consoleaction(args, rights, sessionid, parent) {
-  if (args.plugin !== PLUGIN_SHORT_NAME || args.pluginaction !== 'choco_execute') return;
+  if (!args || args.plugin !== PLUGIN_SHORT_NAME || args.pluginaction !== 'choco_execute') return;
 
-  const jobId = args.jobId;
-  const options = args.options || {};
-  const existingChoco = findChocoExecutable();
+  var jobId = args.jobId;
+  var options = args.options || {};
+  var packages = args.packages || [];
 
-  if (existingChoco) {
-    emitLog(parent, jobId, 'info', 'Detected Chocolatey at ' + existingChoco);
-    return runChocoCommand(parent, jobId, existingChoco, args.command, args.packages || [], options);
-  }
-
-  if (!options.autoBootstrapChoco) {
-    emitLog(parent, jobId, 'error', 'Chocolatey is not installed and auto-bootstrap is disabled.');
-    return emitProgress(parent, jobId, {
-      status: 'failed',
-      progress: 100,
-      exitCode: 1,
-      error: 'Chocolatey not installed on target machine.',
-    });
-  }
-
-  bootstrapChocolatey(parent, jobId, options.bootstrapUrl, (err, chocoPath) => {
-    if (err) {
-      emitLog(parent, jobId, 'error', err.message);
-      return emitProgress(parent, jobId, { status: 'failed', progress: 100, exitCode: 1, error: err.message });
+  findChocoExecutable(function (existingChoco) {
+    if (existingChoco) {
+      emitLog(parent, jobId, 'info', 'Detected Chocolatey at ' + existingChoco);
+      return runChocoCommand(parent, jobId, existingChoco, args.command, packages, options);
     }
-    runChocoCommand(parent, jobId, chocoPath, args.command, args.packages || [], options);
+
+    if (!options.autoBootstrapChoco) {
+      emitLog(parent, jobId, 'error', 'Chocolatey is not installed and auto-bootstrap is disabled.');
+      return emitProgress(parent, jobId, 'failed', 100, 1, 'Chocolatey not installed on target machine.');
+    }
+
+    bootstrapChocolatey(parent, jobId, options.bootstrapUrl, function (err, chocoPath) {
+      if (err) {
+        emitLog(parent, jobId, 'error', err.message);
+        return emitProgress(parent, jobId, 'failed', 100, 1, err.message);
+      }
+      runChocoCommand(parent, jobId, chocoPath, args.command, packages, options);
+    });
   });
 }
 
-module.exports = { consoleaction };
+module.exports = { consoleaction: consoleaction };
 `;
 
   const handlebarsView = `<!doctype html>
@@ -1454,8 +1618,12 @@ module.exports = { consoleaction };
     button.primary:hover { background: #1e40af; }
     button.primary:disabled { background: #94a3b8; border-color: #94a3b8; cursor: not-allowed; }
     button.danger { color: #b91c1c; border-color: #fecaca; }
-    .list { max-height: 540px; overflow-y: auto; }
-    .tree-list { max-height: 500px; min-height: 300px; overflow-y: auto; }
+    .list { max-height: 440px; overflow-y: auto; }
+    .tree-list { max-height: 760px; min-height: 420px; overflow-y: auto; }
+    .pkg-queue { display: flex; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; min-height: 36px; align-items: center; }
+    .pkg-queue-item { display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, monospace; font-size: 12px; color: #0f172a; }
+    .pkg-queue-rm { border: 0; background: transparent; color: #64748b; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+    .pkg-queue-rm:hover { color: #b91c1c; }
     .tree-group-hd { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; cursor: pointer; user-select: none; }
     .tree-group-hd:hover { background: #f1f5f9; }
     .tree-chevron { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: #475569; cursor: pointer; font-size: 12px; padding: 0; flex-shrink: 0; }
@@ -1474,7 +1642,7 @@ module.exports = { consoleaction };
     .item-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
     .status-on { color: #15803d; font-size: 12px; font-weight: 600; }
     .status-off { color: #64748b; font-size: 12px; }
-    .opts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; font-size: 13px; }
+    .opts { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; font-size: 13px; }
     .term { background: #0f172a; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; padding: 14px; max-height: 380px; min-height: 200px; overflow-y: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
     .prog-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
     .bar-wrap { width: 160px; height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; }
@@ -1504,62 +1672,71 @@ module.exports = { consoleaction };
     <!-- Deploy Tab -->
     <div id="pane-deploy" class="pane active">
       <div class="grid">
-        <div class="card">
-          <div class="card-hd">
-            <h2>Chocolatey Packages</h2>
-            <span id="pkgFeedLabel" class="muted">Searching Chocolatey...</span>
-          </div>
-          <div class="card-bd row" style="border-bottom:1px solid #f1f5f9;">
-            <input id="pkgSearch" type="text" class="grow" placeholder="Search live Chocolatey feed (e.g. chrome, 7zip, vscode)..." />
-            <input id="customPkg" type="text" style="width:130px" placeholder="Custom ID" />
-            <button id="addCustomBtn" type="button" class="btn">Add</button>
-          </div>
-          <div id="pkgList" class="list"></div>
-        </div>
-
         <div>
           <div class="card">
             <div class="card-hd">
-              <h2>Target MeshCentral Devices</h2>
-              <div class="row">
-                <span id="nodeCount" class="muted">0 selected</span>
-                <button id="refreshNodesBtn" type="button" class="btn btn-sm">Refresh</button>
-              </div>
+              <h2>Chocolatey Packages</h2>
+              <span id="pkgFeedLabel" class="muted">Searching Chocolatey...</span>
             </div>
-            <div class="card-bd" style="padding-top:10px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
-              <div class="row" style="margin-bottom:8px;">
-                <input id="nodeSearch" type="text" class="grow" placeholder="Filter devices or groups..." style="height:32px;" />
-              </div>
-              <div class="row">
-                <button id="selectOnlineBtn" type="button" class="btn btn-sm">Select all online</button>
-                <button id="expandAllBtn" type="button" class="btn btn-sm">Expand all</button>
-                <button id="collapseAllBtn" type="button" class="btn btn-sm">Collapse all</button>
-                <button id="clearNodesBtn" type="button" class="btn btn-sm">Clear</button>
-              </div>
+            <div class="card-bd row" style="border-bottom:1px solid #f1f5f9;">
+              <input id="pkgSearch" type="text" class="grow" placeholder="Search live Chocolatey feed (e.g. chrome, 7zip, vscode)..." />
+              <input id="customPkg" type="text" style="width:130px" placeholder="Custom ID" />
+              <button id="addCustomBtn" type="button" class="btn">Add</button>
             </div>
-            <div id="nodeList" class="tree-list"></div>
+            <div id="pkgList" class="list"></div>
           </div>
 
           <div class="card">
-            <div class="card-hd"><h2>Deployment Options</h2></div>
+            <div class="card-hd">
+              <h2>Deployment Options</h2>
+              <select id="actionSelect" style="height:30px;font-size:12px;">
+                <option value="install">Install</option>
+                <option value="upgrade">Upgrade</option>
+                <option value="uninstall">Uninstall</option>
+              </select>
+            </div>
             <div class="card-bd">
               <div class="opts">
-                <div class="row">
-                  <select id="actionSelect">
-                    <option value="install">Install</option>
-                    <option value="upgrade">Upgrade</option>
-                    <option value="uninstall">Uninstall</option>
-                  </select>
-                  <span id="selectedPkgSummary" class="muted">0 packages selected</span>
+                <div>
+                  <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                    <span id="selectedPkgSummary" class="muted" style="font-weight:600;color:#334155;">0 packages queued</span>
+                    <button id="clearPkgsBtn" type="button" class="btn btn-sm" style="display:none;height:24px;padding:0 8px;font-size:11px;">Clear all</button>
+                  </div>
+                  <div id="selectedPkgList" class="pkg-queue">
+                    <span class="muted">Select one or more packages above.</span>
+                  </div>
                 </div>
                 <label class="row"><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
                 <label class="row"><input id="confirmYes" type="checkbox" checked /> Auto-confirm prompts (-y)</label>
                 <label class="row"><input id="ignoreChecksums" type="checkbox" /> Ignore checksum mismatches</label>
+                <div class="muted">Runs silently as SYSTEM on each target endpoint via MeshAgent (<span style="font-family:ui-monospace,monospace;">modules_meshcore/{{shortName}}.js</span>).</div>
               </div>
               <button id="deployBtn" type="button" class="btn primary" style="width:100%;" disabled>Select packages and devices to deploy</button>
               <div id="deployMsg" style="margin-top:8px;"></div>
             </div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hd">
+            <h2>Target MeshCentral Devices</h2>
+            <div class="row">
+              <span id="nodeCount" class="muted">0 selected</span>
+              <button id="refreshNodesBtn" type="button" class="btn btn-sm">Refresh</button>
+            </div>
+          </div>
+          <div class="card-bd" style="padding-top:10px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
+            <div class="row" style="margin-bottom:8px;">
+              <input id="nodeSearch" type="text" class="grow" placeholder="Filter devices or groups..." style="height:32px;" />
+            </div>
+            <div class="row">
+              <button id="selectOnlineBtn" type="button" class="btn btn-sm">Select all online</button>
+              <button id="expandAllBtn" type="button" class="btn btn-sm">Expand all</button>
+              <button id="collapseAllBtn" type="button" class="btn btn-sm">Collapse all</button>
+              <button id="clearNodesBtn" type="button" class="btn btn-sm">Clear</button>
+            </div>
+          </div>
+          <div id="nodeList" class="tree-list"></div>
         </div>
       </div>
     </div>
@@ -1653,15 +1830,60 @@ module.exports = { consoleaction };
       btn.addEventListener('click', () => setTab(btn.getAttribute('data-tab')));
     });
 
+    async function postPluginAction(action, payload) {
+      const body = Object.assign({ action }, payload || {});
+      return fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN) + '&action=' + encodeURIComponent(action), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: 'payload=' + encodeURIComponent(JSON.stringify(body)),
+      });
+    }
+
+    function renderSelectedPkgQueue() {
+      const host = document.getElementById('selectedPkgList');
+      const clearBtn = document.getElementById('clearPkgsBtn');
+      const list = Array.from(selectedPkgs);
+      host.textContent = '';
+      clearBtn.style.display = list.length > 0 ? 'inline-block' : 'none';
+      if (list.length === 0) {
+        const empty = document.createElement('span');
+        empty.className = 'muted';
+        empty.textContent = 'Select one or more packages above.';
+        host.appendChild(empty);
+        return;
+      }
+      for (const pkgId of list) {
+        const item = document.createElement('span');
+        item.className = 'pkg-queue-item';
+        const label = document.createElement('span');
+        label.textContent = pkgId;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'pkg-queue-rm';
+        rm.textContent = '×';
+        rm.title = 'Remove ' + pkgId;
+        rm.setAttribute('aria-label', 'Remove ' + pkgId);
+        rm.onclick = () => {
+          selectedPkgs.delete(pkgId);
+          renderPackages();
+          updateDeployButton();
+        };
+        item.appendChild(label);
+        item.appendChild(rm);
+        host.appendChild(item);
+      }
+    }
+
     function updateDeployButton() {
       const btn = document.getElementById('deployBtn');
       const pc = selectedPkgs.size;
       const nc = selectedNodes.size;
-      document.getElementById('selectedPkgSummary').textContent = pc + ' package' + (pc === 1 ? '' : 's') + ' selected';
+      document.getElementById('selectedPkgSummary').textContent = pc + ' package' + (pc === 1 ? '' : 's') + ' queued';
       document.getElementById('nodeCount').textContent = nc + ' selected';
       btn.disabled = pc === 0 || nc === 0;
       const verb = document.getElementById('actionSelect').value;
       btn.textContent = btn.disabled ? 'Select packages and devices to deploy' : ('Run ' + verb + ' (' + pc + ' pkg -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')');
+      renderSelectedPkgQueue();
     }
 
     function fmtDownloads(n) {
@@ -1921,11 +2143,24 @@ module.exports = { consoleaction };
       }
     }
 
+    let groupsInitialized = false;
+
     async function loadNodes() {
       try {
         const res = await fetch(apiUrl('nodes'));
         const data = await res.json();
         nodes = Array.isArray(data.nodes) ? data.nodes : [];
+        if (!groupsInitialized) {
+          groupsInitialized = true;
+          collapsedGroups.clear();
+          let preselectedGroup = null;
+          for (const n of nodes) {
+            const g = n.group || 'Default';
+            collapsedGroups.add(g);
+            if (PRESELECTED_NODE && n.id === PRESELECTED_NODE) preselectedGroup = g;
+          }
+          if (preselectedGroup) collapsedGroups.delete(preselectedGroup);
+        }
         renderNodes();
         updateDeployButton();
       } catch (err) {}
@@ -2019,11 +2254,7 @@ module.exports = { consoleaction };
     }
 
     async function saveSchedules() {
-      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'save_schedules', schedules }),
-      });
+      const res = await postPluginAction('save_schedules', { schedules });
       if (!res.ok) {
         const msg = document.getElementById('schedMsg');
         msg.className = 'err';
@@ -2108,26 +2339,27 @@ module.exports = { consoleaction };
       document.getElementById('logOutput').textContent = '';
     });
 
+    document.getElementById('clearPkgsBtn').addEventListener('click', () => {
+      selectedPkgs.clear();
+      renderPackages();
+      updateDeployButton();
+    });
+
     document.getElementById('deployBtn').addEventListener('click', async () => {
       const msg = document.getElementById('deployMsg');
       msg.textContent = '';
-      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'deploy',
-          command: document.getElementById('actionSelect').value,
-          packages: Array.from(selectedPkgs),
-          nodeIds: Array.from(selectedNodes),
-          options: {
-            autoBootstrapChoco: document.getElementById('autoBootstrap').checked,
-            confirmYes: document.getElementById('confirmYes').checked,
-            ignoreChecksums: document.getElementById('ignoreChecksums').checked,
-          },
-        }),
+      const res = await postPluginAction('deploy', {
+        command: document.getElementById('actionSelect').value,
+        packages: Array.from(selectedPkgs),
+        nodeIds: Array.from(selectedNodes),
+        options: {
+          autoBootstrapChoco: document.getElementById('autoBootstrap').checked,
+          confirmYes: document.getElementById('confirmYes').checked,
+          ignoreChecksums: document.getElementById('ignoreChecksums').checked,
+        },
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
         msg.className = 'err';
         msg.textContent = data.error || 'Deployment failed to start.';
         return;
@@ -2161,23 +2393,18 @@ module.exports = { consoleaction };
 
     document.getElementById('saveSmtpBtn').addEventListener('click', async () => {
       const msg = document.getElementById('smtpMsg');
-      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'save_smtp',
-          smtp: {
-            enabled: document.getElementById('smtpEnabled').checked,
-            useMeshCentralMail: document.getElementById('smtpUseMesh').checked,
-            host: document.getElementById('smtpHost').value.trim(),
-            port: Number(document.getElementById('smtpPort').value) || 587,
-            secureMode: Number(document.getElementById('smtpPort').value) === 465 ? 'tls' : 'starttls',
-            username: document.getElementById('smtpUser').value.trim(),
-            passwordEnvVar: document.getElementById('smtpEnv').value.trim() || 'CHOCOMESH_SMTP_PASS',
-            fromAddress: document.getElementById('smtpFrom').value.trim(),
-            recipients: document.getElementById('smtpTo').value.split(',').map((s) => s.trim()).filter(Boolean),
-          },
-        }),
+      const res = await postPluginAction('save_smtp', {
+        smtp: {
+          enabled: document.getElementById('smtpEnabled').checked,
+          useMeshCentralMail: document.getElementById('smtpUseMesh').checked,
+          host: document.getElementById('smtpHost').value.trim(),
+          port: Number(document.getElementById('smtpPort').value) || 587,
+          secureMode: Number(document.getElementById('smtpPort').value) === 465 ? 'tls' : 'starttls',
+          username: document.getElementById('smtpUser').value.trim(),
+          passwordEnvVar: document.getElementById('smtpEnv').value.trim() || 'CHOCOMESH_SMTP_PASS',
+          fromAddress: document.getElementById('smtpFrom').value.trim(),
+          recipients: document.getElementById('smtpTo').value.split(',').map((s) => s.trim()).filter(Boolean),
+        },
       });
       const data = await res.json().catch(() => ({}));
       const saved = res.ok && data.ok !== false;
@@ -2187,12 +2414,8 @@ module.exports = { consoleaction };
 
     document.getElementById('testEmailBtn').addEventListener('click', async () => {
       const msg = document.getElementById('smtpMsg');
-      const res = await fetch('/pluginadmin.ashx?pin=' + encodeURIComponent(PIN), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'test_email' }),
-      });
-      const data = await res.json();
+      const res = await postPluginAction('test_email', {});
+      const data = await res.json().catch(() => ({}));
       msg.className = res.ok ? 'toast' : 'err';
       msg.textContent = res.ok ? (data.message || 'Test email sent') : (data.error || 'Email send failed');
     });

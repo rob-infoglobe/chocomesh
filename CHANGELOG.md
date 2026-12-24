@@ -2,6 +2,14 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.3 — 2026-12-23
+
+- Fixed `"Unknown plugin action"` errors when deploying, saving schedules, saving SMTP settings, or sending test emails inside MeshCentral by switching plugin POST requests to `application/x-www-form-urlencoded` and adding a multi-format body parser in `choco.js`.
+- Rewrote `modules_meshcore/choco.js` in pure ES5 for full MeshAgent Duktape compatibility with `execFile` fallback, `%ALLUSERSPROFILE%` / `where.exe` detection, and real-time `SendCommand` logging as `SYSTEM`.
+- Moved **Deployment Options** directly below the **Chocolatey Packages** selector so **Target MeshCentral Devices** spans the full right column.
+- Collapsed all device groups by default in the tree view (auto-expanding matching groups when filtering or the preselected device's group on per-device tabs).
+- Listed all queued package IDs with quick remove buttons inside **Deployment Options**.
+
 ## 1.3.2 — 2026-12-22
 
 - Added full support for MeshCentral's **Top Interface** mode by detecting visible navigation bars (`#MainMenuMyServer`, `#MainMenu`, `#TopMenu`, horizontal `go(4)` tabs) and inserting a native-styled **Chocolatey** tab with cube icon.

@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.3.2
+ * Version: 1.3.3
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -235,6 +235,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       };
 
       if (ws) {
+        const startEntry = {
+          ts: new Date().toISOString(),
+          hostname,
+          level: 'info',
+          msg: 'Dispatched choco ' + action + ' [' + job.packages.join(', ') + '] to MeshAgent (SYSTEM).',
+        };
+        job.logs.push(startEntry);
         ws.send(JSON.stringify({
           action: 'plugin',
           plugin: PLUGIN_SHORT_NAME,
@@ -244,11 +251,21 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
           packages: job.packages,
           options: job.options,
         }));
+      } else {
+        job.logs.push({
+          ts: new Date().toISOString(),
+          hostname,
+          level: 'error',
+          msg: 'MeshAgent is offline or unreachable.',
+        });
       }
     }
 
     obj.jobs.set(jobId, job);
     broadcastEvent('job_update', job);
+    for (const entry of job.logs) {
+      broadcastEvent('log', { jobId: job.id, nodeId: entry.hostname, entry });
+    }
     checkJobCompletion(job);
     return job;
   }
@@ -379,7 +396,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     }
     if (obj.schedulerTimer) clearInterval(obj.schedulerTimer);
     obj.schedulerTimer = setInterval(runSchedulerTick, 30000);
-    logDebug('v1.3.2 initialized');
+    logDebug('v1.3.3 initialized');
   };
 
   function saveSmtpSettings(smtpInput) {
@@ -496,7 +513,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       });
     }
 
-    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.2' } }, (apiRes) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.3' } }, (apiRes) => {
       if (apiRes.statusCode !== 200) {
         apiRes.resume();
         return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
@@ -590,59 +607,135 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
-      version: "1.3.2",
+      version: "1.3.3",
       preselectedNodeId: rawNodeId,
       preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,
     });
   };
 
-  obj.handleAdminPostReq = function (req, res, user) {
-    var activeUser = resolveUser(req, user);
-    if (!hasAdminAccess(activeUser)) return res.status(403).json({ error: 'Forbidden' });
-    const body = req.body || {};
+  // MeshCentral's /pluginadmin.ashx route may pass req.body as form-urlencoded, raw string/Buffer,
+  // an empty object, or a JSON string mistakenly parsed as a single form key. Parse all formats safely.
+  function parsePostBody(req, callback) {
+    const raw = req && req.body;
+    if (raw && typeof raw === 'object' && !Buffer.isBuffer(raw)) {
+      if (typeof raw.payload === 'string') {
+        try {
+          return callback(JSON.parse(raw.payload));
+        } catch (err) {
+          return callback({});
+        }
+      }
+      if (raw.action) return callback(raw);
+      const keys = Object.keys(raw);
+      if (keys.length === 1 && keys[0].charAt(0) === '{') {
+        try {
+          return callback(JSON.parse(keys[0]));
+        } catch (err) {
+          return callback({});
+        }
+      }
+      if (keys.length > 0) return callback(raw);
+    }
 
-    if (body.action === 'deploy') {
+    if (typeof raw === 'string' && raw.trim()) {
       try {
-        const job = dispatchJob({
-          action: body.command || 'install',
-          nodeIds: body.nodeIds,
-          packages: body.packages,
-          options: body.options,
-          triggeredBy: activeUser.name || activeUser._id,
-        });
-        return res.json({ ok: true, job });
+        return callback(JSON.parse(raw));
       } catch (err) {
-        return res.status(400).json({ error: err.message });
+        const sp = new URLSearchParams(raw);
+        const pl = sp.get('payload');
+        if (pl) {
+          try { return callback(JSON.parse(pl)); } catch (e2) { return callback({}); }
+        }
+        return callback({});
       }
     }
 
-    if (body.action === 'save_schedules' && Array.isArray(body.schedules)) {
-      saveSchedules(body.schedules);
-      return res.json({ ok: true });
+    if (Buffer.isBuffer(raw) && raw.length > 0) {
+      try {
+        return callback(JSON.parse(raw.toString('utf8')));
+      } catch (err) {
+        return callback({});
+      }
     }
 
-    if (body.action === 'save_smtp' && body.smtp) {
-      return res.json({ ok: saveSmtpSettings(body.smtp) });
+    if (req && typeof req.on === 'function' && !req.readableEnded) {
+      let data = '';
+      req.on('data', (chunk) => {
+        if (data.length < 512 * 1024) data += chunk.toString('utf8');
+      });
+      req.on('end', () => {
+        const text = data.trim();
+        if (!text) return callback({});
+        if (text.charAt(0) === '{') {
+          try { return callback(JSON.parse(text)); } catch (err) { return callback({}); }
+        }
+        const sp = new URLSearchParams(text);
+        const pl = sp.get('payload');
+        if (pl) {
+          try { return callback(JSON.parse(pl)); } catch (err) { return callback({}); }
+        }
+        const objOut = {};
+        sp.forEach((v, k) => { objOut[k] = v; });
+        return callback(objOut);
+      });
+      req.on('error', () => callback({}));
+      return;
     }
 
-    if (body.action === 'test_email') {
-      const settings = loadSettings();
-      const smtp = settings.smtp || {};
-      const recipients = Array.isArray(smtp.recipients) ? smtp.recipients : [];
-      if (recipients.length === 0) return res.status(400).json({ error: 'Add at least one recipient address first.' });
-      const fakeJob = {
-        id: 'test-' + crypto.randomBytes(2).toString('hex'),
-        action: 'test_email',
-        packages: ['chocomesh-test'],
-        logs: [{ ts: new Date().toISOString(), hostname: 'TEST-NODE', msg: 'Test notification from ChocoMesh.' }],
-      };
-      return sendFailureEmail(fakeJob, [{ hostname: 'TEST-NODE', exitCode: 0, error: 'Test email verification.' }], true)
-        .then(() => res.json({ ok: true, message: 'Test email dispatched to ' + recipients.join(', ') }))
-        .catch((err) => res.status(500).json({ error: err.message }));
-    }
+    return callback({});
+  }
 
-    return res.status(400).json({ error: 'Unknown plugin action' });
+  obj.handleAdminPostReq = function (req, res, user) {
+    var activeUser = resolveUser(req, user);
+    if (!hasAdminAccess(activeUser)) return res.status(403).json({ error: 'Forbidden' });
+
+    parsePostBody(req, function (parsedBody) {
+      const body = parsedBody && typeof parsedBody === 'object' ? parsedBody : {};
+      const action = body.action || (req.query && req.query.action) || '';
+
+      if (action === 'deploy') {
+        try {
+          const job = dispatchJob({
+            action: body.command || 'install',
+            nodeIds: body.nodeIds,
+            packages: body.packages,
+            options: body.options,
+            triggeredBy: activeUser.name || activeUser._id,
+          });
+          return res.json({ ok: true, job });
+        } catch (err) {
+          return res.status(400).json({ error: err.message });
+        }
+      }
+
+      if (action === 'save_schedules' && Array.isArray(body.schedules)) {
+        saveSchedules(body.schedules);
+        return res.json({ ok: true });
+      }
+
+      if (action === 'save_smtp' && body.smtp) {
+        return res.json({ ok: saveSmtpSettings(body.smtp) });
+      }
+
+      if (action === 'test_email') {
+        const settings = loadSettings();
+        const smtp = settings.smtp || {};
+        const recipients = Array.isArray(smtp.recipients) ? smtp.recipients : [];
+        if (recipients.length === 0) return res.status(400).json({ error: 'Add at least one recipient address first.' });
+        const fakeJob = {
+          id: 'test-' + crypto.randomBytes(2).toString('hex'),
+          action: 'test_email',
+          packages: ['chocomesh-test'],
+          logs: [{ ts: new Date().toISOString(), hostname: 'TEST-NODE', msg: 'Test notification from ChocoMesh.' }],
+        };
+        return sendFailureEmail(fakeJob, [{ hostname: 'TEST-NODE', exitCode: 0, error: 'Test email verification.' }], true)
+          .then(() => res.json({ ok: true, message: 'Test email dispatched to ' + recipients.join(', ') }))
+          .catch((err) => res.status(500).json({ error: err.message }));
+      }
+
+      return res.status(400).json({ error: 'Unknown plugin action' + (action ? ': ' + action : '') });
+    });
   };
 
   // Browser-side Web UI hooks serialized by MeshCentral via obj.exports.

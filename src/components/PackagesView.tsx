@@ -69,7 +69,7 @@ export function PackagesView({
   const [action, setAction] = useState<'install' | 'upgrade' | 'uninstall'>('install');
   const [groupFilter, setGroupFilter] = useState<string>('All Groups');
   const [nodeSearch, setNodeSearch] = useState('');
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [customId, setCustomId] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
 
@@ -147,7 +147,7 @@ export function PackagesView({
   }, [visibleEndpoints]);
 
   function toggleGroupExpand(group: string) {
-    setCollapsedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
+    setExpandedGroups((prev) => ({ ...prev, [group]: !prev[group] }));
   }
 
   function toggleGroupSelection(groupMachines: EndpointMachine[]) {
@@ -227,8 +227,9 @@ export function PackagesView({
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left: Package Catalog */}
-        <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {/* Left: Package Catalog & Deployment Options */}
+        <div className="xl:col-span-6 space-y-5">
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 space-y-3">
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
@@ -389,99 +390,284 @@ export function PackagesView({
               </tbody>
             </table>
           </div>
-        </section>
+          </section>
 
-        {/* Right: Target Endpoints Tree View & Deployment Options */}
-        <div className="xl:col-span-6 space-y-5">
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Target Windows Endpoints
-                  </h2>
-                  <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-                    {selectedMachineIds.length} of {onlineCount} online machines selected across {groupedEndpoints.length} group{groupedEndpoints.length === 1 ? '' : 's'}
-                  </p>
-                </div>
-                <select
-                  value={groupFilter}
-                  onChange={(e) => setGroupFilter(e.target.value)}
-                  aria-label="Filter machines by MeshCentral device group"
-                  className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-700 focus:border-blue-600 focus:outline-none"
-                >
-                  {groups.map((g) => (
-                    <option key={g} value={g}>{g}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={nodeSearch}
-                  onChange={(e) => setNodeSearch(e.target.value)}
-                  placeholder="Filter devices or groups..."
-                  className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <button
-                  type="button"
-                  onClick={onSelectAllOnline}
-                  className="font-medium text-blue-700 hover:text-blue-900 hover:underline whitespace-nowrap"
-                >
-                  Select all online
-                </button>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <button
-                  type="button"
-                  onClick={onSelectMissingChoco}
-                  className="font-medium text-amber-700 hover:text-amber-900 hover:underline whitespace-nowrap"
-                >
-                  Select missing Chocolatey
-                </button>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <button
-                  type="button"
-                  onClick={() => setCollapsedGroups({})}
-                  className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
-                >
-                  Expand all
-                </button>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next: Record<string, boolean> = {};
-                    for (const [g] of groupedEndpoints) next[g] = true;
-                    setCollapsedGroups(next);
-                  }}
-                  className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
-                >
-                  Collapse all
-                </button>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <button
-                  type="button"
-                  onClick={onClearMachines}
-                  className="text-slate-500 hover:text-slate-800 hover:underline whitespace-nowrap"
-                >
-                  Clear
-                </button>
+          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Deployment Options
+              </h2>
+              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
+                {(['install', 'upgrade', 'uninstall'] as const).map((verb) => (
+                  <button
+                    key={verb}
+                    type="button"
+                    onClick={() => setAction(verb)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded transition-colors capitalize whitespace-nowrap ${
+                      action === verb
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {verb}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="divide-y divide-slate-200 max-h-[500px] min-h-[300px] overflow-y-auto">
-              {groupedEndpoints.length === 0 ? (
-                <div className="px-6 py-12 text-center text-xs text-slate-500">
-                  No devices or groups match your filter.
-                </div>
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-700 tabular-nums">
+                  Packages to {action} ({selectedPackages.length})
+                </span>
+                {selectedPackages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearPackages}
+                    className="text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+              {selectedPackages.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No packages queued yet. Select packages from the catalog above.
+                </p>
               ) : (
-                groupedEndpoints.map(([groupName, groupMachines]) => {
-                  const isCollapsed = !nodeSearch.trim() && Boolean(collapsedGroups[groupName]);
+                <div className="flex flex-wrap gap-1.5 text-xs font-mono text-slate-800">
+                  {selectedPackages.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => onTogglePackage(p)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded hover:border-red-300 hover:text-red-700 transition-colors"
+                      title={`Remove ${p.id}`}
+                    >
+                      <span>{p.id}</span>
+                      <X className="w-3 h-3 text-slate-400" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2.5 text-sm">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={options.autoBootstrapChoco}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, autoBootstrapChoco: e.target.checked })
+                  }
+                  className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span>
+                  <span className="font-medium text-slate-900 block">
+                    Install Chocolatey if missing
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    Bootstraps via official TLS 1.2 PowerShell script before installing packages
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={options.confirmYes}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, confirmYes: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span className="text-slate-700">
+                  Auto-confirm prompts (<span className="font-mono text-xs">-y</span>)
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={options.ignoreChecksums}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, ignoreChecksums: e.target.checked })
+                  }
+                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span className="text-slate-700">
+                  Ignore checksum mismatches (<span className="font-mono text-xs">--ignore-checksums</span>)
+                </span>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-slate-600">
+                    Reboot Policy
+                  </span>
+                  <select
+                    value={options.rebootPolicy}
+                    onChange={(e) =>
+                      onChangeOptions({
+                        ...options,
+                        rebootPolicy: e.target.value as DeployOptions['rebootPolicy'],
+                      })
+                    }
+                    className="w-full h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:border-blue-600 focus:outline-none"
+                  >
+                    <option value="none">Do not reboot</option>
+                    <option value="prompt">Notify user to reboot</option>
+                    <option value="auto-after-window">Reboot after window</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-slate-600">
+                    Max Concurrency
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={options.concurrency}
+                    onChange={(e) =>
+                      onChangeOptions({
+                        ...options,
+                        concurrency: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                      })
+                    }
+                    className="w-full h-9 px-2.5 text-xs font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:border-blue-600 focus:outline-none"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {selectedMissingCount > 0 && options.autoBootstrapChoco && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                {selectedMissingCount} selected endpoint{selectedMissingCount === 1 ? '' : 's'} will install Chocolatey automatically before running <span className="font-mono">choco {action}</span>.
+              </p>
+            )}
+            {selectedMissingCount > 0 && !options.autoBootstrapChoco && (
+              <p className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                Auto-bootstrap is off: {selectedMissingCount} endpoint{selectedMissingCount === 1 ? '' : 's'} without Chocolatey will fail with exit code 1.
+              </p>
+            )}
+
+            {deployError && (
+              <p className="text-xs text-red-700 font-medium">{deployError}</p>
+            )}
+
+            <button
+              type="button"
+              disabled={!canLaunch}
+              onClick={() => onLaunchDeploy(action)}
+              className="w-full h-11 px-4 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+            >
+              {action === 'install' && <Download className="w-4 h-4" />}
+              {action === 'upgrade' && <RefreshCw className="w-4 h-4" />}
+              {action === 'uninstall' && <Trash2 className="w-4 h-4" />}
+              {!isDeploying && <Play className="w-3.5 h-3.5 hidden" />}
+              {isDeploying
+                ? 'Starting deployment...'
+                : `Run ${action} on ${selectedMachineIds.length} machine${selectedMachineIds.length === 1 ? '' : 's'}`}
+            </button>
+
+            <p className="text-[11px] text-slate-500">
+              Executes silently as <span className="font-mono">SYSTEM</span> on each Windows host via MeshAgent&apos;s <span className="font-mono">modules_meshcore/choco.js</span> module.
+            </p>
+          </section>
+        </div>
+
+        {/* Right: Full-Height Target Endpoints Tree View */}
+        <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-slate-200 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Target Windows Endpoints
+                </h2>
+                <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                  {selectedMachineIds.length} of {onlineCount} online machines selected across {groupedEndpoints.length} group{groupedEndpoints.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <select
+                value={groupFilter}
+                onChange={(e) => setGroupFilter(e.target.value)}
+                aria-label="Filter machines by MeshCentral device group"
+                className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-700 focus:border-blue-600 focus:outline-none"
+              >
+                {groups.map((g) => (
+                  <option key={g} value={g}>{g}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={nodeSearch}
+                onChange={(e) => setNodeSearch(e.target.value)}
+                placeholder="Filter devices or groups..."
+                className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <button
+                type="button"
+                onClick={onSelectAllOnline}
+                className="font-medium text-blue-700 hover:text-blue-900 hover:underline whitespace-nowrap"
+              >
+                Select all online
+              </button>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={onSelectMissingChoco}
+                className="font-medium text-amber-700 hover:text-amber-900 hover:underline whitespace-nowrap"
+              >
+                Select missing Chocolatey
+              </button>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  for (const [g] of groupedEndpoints) next[g] = true;
+                  setExpandedGroups(next);
+                }}
+                className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
+              >
+                Expand all
+              </button>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={() => setExpandedGroups({})}
+                className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
+              >
+                Collapse all
+              </button>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={onClearMachines}
+                className="text-slate-500 hover:text-slate-800 hover:underline whitespace-nowrap"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200 max-h-[760px] min-h-[460px] overflow-y-auto">
+            {groupedEndpoints.length === 0 ? (
+              <div className="px-6 py-12 text-center text-xs text-slate-500">
+                No devices or groups match your filter.
+              </div>
+            ) : (
+              groupedEndpoints.map(([groupName, groupMachines]) => {
+                const isCollapsed = !nodeSearch.trim() && !expandedGroups[groupName];
                   const onlineInGroup = groupMachines.filter((m) => m.online);
                   const selectedInGroup = onlineInGroup.filter((m) =>
                     selectedMachineIds.includes(m.id)
@@ -618,184 +804,8 @@ export function PackagesView({
                   );
                 })
               )}
-            </div>
-          </section>
-
-          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Deployment Options
-              </h2>
-              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
-                {(['install', 'upgrade', 'uninstall'] as const).map((verb) => (
-                  <button
-                    key={verb}
-                    type="button"
-                    onClick={() => setAction(verb)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded transition-colors capitalize whitespace-nowrap ${
-                      action === verb
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {verb}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2.5 text-sm">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={options.autoBootstrapChoco}
-                  onChange={(e) =>
-                    onChangeOptions({ ...options, autoBootstrapChoco: e.target.checked })
-                  }
-                  className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                />
-                <span>
-                  <span className="font-medium text-slate-900 block">
-                    Install Chocolatey if missing
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    Bootstraps via official TLS 1.2 PowerShell script before installing packages
-                  </span>
-                </span>
-              </label>
-
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={options.confirmYes}
-                  onChange={(e) =>
-                    onChangeOptions({ ...options, confirmYes: e.target.checked })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                />
-                <span className="text-slate-700">
-                  Auto-confirm prompts (<span className="font-mono text-xs">-y</span>)
-                </span>
-              </label>
-
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={options.ignoreChecksums}
-                  onChange={(e) =>
-                    onChangeOptions({ ...options, ignoreChecksums: e.target.checked })
-                  }
-                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                />
-                <span className="text-slate-700">
-                  Ignore checksum mismatches (<span className="font-mono text-xs">--ignore-checksums</span>)
-                </span>
-              </label>
-
-              <div className="grid grid-cols-2 gap-3 pt-1">
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-slate-600">
-                    Reboot Policy
-                  </span>
-                  <select
-                    value={options.rebootPolicy}
-                    onChange={(e) =>
-                      onChangeOptions({
-                        ...options,
-                        rebootPolicy: e.target.value as DeployOptions['rebootPolicy'],
-                      })
-                    }
-                    className="w-full h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:border-blue-600 focus:outline-none"
-                  >
-                    <option value="none">Do not reboot</option>
-                    <option value="prompt">Notify user to reboot</option>
-                    <option value="auto-after-window">Reboot after window</option>
-                  </select>
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium text-slate-600">
-                    Max Concurrency
-                  </span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={options.concurrency}
-                    onChange={(e) =>
-                      onChangeOptions({
-                        ...options,
-                        concurrency: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
-                      })
-                    }
-                    className="w-full h-9 px-2.5 text-xs font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:border-blue-600 focus:outline-none"
-                  />
-                </label>
-              </div>
-            </div>
-
-            {selectedPackages.length > 0 && (
-              <div className="pt-3 border-t border-slate-100 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-700 tabular-nums">
-                    Queued packages ({selectedPackages.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onClearPackages}
-                    className="text-slate-500 hover:text-slate-800 hover:underline"
-                  >
-                    Clear all
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1.5 text-xs font-mono text-slate-700">
-                  {selectedPackages.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => onTogglePackage(p)}
-                      className="inline-flex items-center gap-1 hover:text-red-700"
-                      title={`Remove ${p.id}`}
-                    >
-                      <span>{p.id}</span>
-                      <X className="w-3 h-3 text-slate-400" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {selectedMissingCount > 0 && options.autoBootstrapChoco && (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                {selectedMissingCount} selected endpoint{selectedMissingCount === 1 ? '' : 's'} will install Chocolatey automatically before running <span className="font-mono">choco {action}</span>.
-              </p>
-            )}
-            {selectedMissingCount > 0 && !options.autoBootstrapChoco && (
-              <p className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                Auto-bootstrap is off: {selectedMissingCount} endpoint{selectedMissingCount === 1 ? '' : 's'} without Chocolatey will fail with exit code 1.
-              </p>
-            )}
-
-            {deployError && (
-              <p className="text-xs text-red-700 font-medium">{deployError}</p>
-            )}
-
-            <button
-              type="button"
-              disabled={!canLaunch}
-              onClick={() => onLaunchDeploy(action)}
-              className="w-full h-11 px-4 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-            >
-              {action === 'install' && <Download className="w-4 h-4" />}
-              {action === 'upgrade' && <RefreshCw className="w-4 h-4" />}
-              {action === 'uninstall' && <Trash2 className="w-4 h-4" />}
-              {!isDeploying && <Play className="w-3.5 h-3.5 hidden" />}
-              {isDeploying
-                ? 'Starting deployment...'
-                : `Run ${action} on ${selectedMachineIds.length} machine${selectedMachineIds.length === 1 ? '' : 's'}`}
-            </button>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
     </div>
   );
