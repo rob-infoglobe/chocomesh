@@ -2,6 +2,11 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.11 — 2026-12-23
+
+- Fixed the PowerShell chunk loader error `Cannot find an overload for "FromBase64String" and the argument count: "2"` by stripping whitespace into a variable (`$r=(Get-Content -Raw -LiteralPath $b) -replace '\s',''`) before passing `$r` to `[Convert]::FromBase64String($r)`.
+- Filtered echoed internal launcher lines (`@echo off`, `>"%TEMP%\cm_*.b64" echo ...`, `>>"%TEMP%\cm_*.b64" echo ...`, and the `powershell.exe ... "$b=Join-Path..."` command echo) from the Live Output Stream while keeping all Chocolatey output and real PowerShell errors visible.
+
 ## 1.3.10 — 2026-12-23
 
 - Fixed Top Bar interface mode detection and placement so **Chocolatey** reliably appears in MeshCentral's horizontal top bar: added `onmouseup="go("` / `onmousedown="go("` and top-bar label scanning (`My Server`, `My Devices`, `My Users`, `My Events`, `My Files`), added true on-screen viewport and `overflow: hidden` clipping checks (preventing hidden/off-screen Left Bar elements from blocking Top Bar injection), added post-insert clipping verification with clean `TD`/`LI` wrapper removal and a guaranteed-visible Top Bar fallback (`z-index: 9999`), and added a lightweight watcher that automatically moves the button when switching between Left Bar and Top Bar modes or when the header finishes rendering.

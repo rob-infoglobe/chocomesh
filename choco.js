@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.3.10
+ * Version: 1.3.11
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -514,7 +514,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     const psLoader =
       "$b=Join-Path $env:TEMP 'cm_" + safeFileId + ".b64';" +
       "$p=Join-Path $env:TEMP 'cm_" + safeFileId + ".ps1';" +
-      "[IO.File]::WriteAllText($p,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-Content -Raw -LiteralPath $b)-replace '\\s','')));" +
+      "$r=(Get-Content -Raw -LiteralPath $b) -replace '\\s','';" +
+      "[IO.File]::WriteAllText($p,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($r)));" +
       'try{& $p}finally{Remove-Item -LiteralPath $p,$b -Force -ErrorAction SilentlyContinue}';
     cmdLines.push('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + psLoader + '"');
     const cmdLine = cmdLines.join('\r\n');
@@ -621,7 +622,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      if (/^[A-Za-z]:\\.*>\s*exit\s*$/i.test(trimmed)) continue;
+      if (/^[A-Za-z]:\\.*>\s*(?:exit|@echo\s+off)\s*$/i.test(trimmed)) continue;
+      if (/^@echo\s+off\s*$/i.test(trimmed)) continue;
+      if (/^(?:[A-Za-z]:\\.*>\s*)?>>?"%TEMP%\\cm_[a-zA-Z0-9_-]+\.b64"\s+echo\s+/i.test(trimmed)) continue;
+      if (/^(?:[A-Za-z]:\\.*>\s*)?powershell\.exe\s+-NoProfile\s+-NonInteractive\s+-ExecutionPolicy\s+Bypass\s+-Command\s+"\$b=Join-Path\s+\$env:TEMP\s+'cm_[a-zA-Z0-9_-]+\.b64'/i.test(trimmed)) continue;
       if (trimmed.indexOf('CHOCOMESH_EXIT_CODE=') === 0) {
         const parsed = parseInt(trimmed.slice('CHOCOMESH_EXIT_CODE='.length), 10);
         if (Number.isFinite(parsed)) exitCode = parsed;
@@ -846,7 +850,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       runSchedulerTick();
       watchJobTimeouts();
     }, 30000);
-    logDebug('v1.3.10 initialized');
+    logDebug('v1.3.11 initialized');
   };
 
   function saveSmtpSettings(smtpInput) {
@@ -963,7 +967,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       });
     }
 
-    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.10' } }, (apiRes) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.11' } }, (apiRes) => {
       if (apiRes.statusCode !== 200) {
         apiRes.resume();
         return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
@@ -1078,7 +1082,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
-      version: "1.3.10",
+      version: "1.3.11",
       preselectedNodeId: rawNodeId,
       preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,
