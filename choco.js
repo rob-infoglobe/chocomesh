@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.3.8
+ * Version: 1.3.9
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -349,10 +349,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
             '    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072',
             '    iex ((New-Object System.Net.WebClient).DownloadString(' + psQuote(safeUrl) + '))',
             '    $choco = Find-ChocoExe',
-            "    if (-not $choco) { Write-Output 'CHOCOMESH_ERROR=Chocolatey bootstrap finished but choco.exe was not found.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; exit 1 }",
+            "    if (-not $choco) { Write-Output 'CHOCOMESH_ERROR=Chocolatey bootstrap finished but choco.exe was not found.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; return }",
             "    Write-Output ('[CHOCO] Chocolatey installed at ' + $choco)",
           ].join('\n')
-        : "    Write-Output 'CHOCOMESH_ERROR=Chocolatey is not installed and auto-bootstrap is disabled.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; exit 1",
+        : "    Write-Output 'CHOCOMESH_ERROR=Chocolatey is not installed and auto-bootstrap is disabled.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; return",
       '  } else {',
       "    Write-Output ('[CHOCO] Detected Chocolatey at ' + $choco)",
       '  }',
@@ -502,8 +502,22 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     };
 
     const psScript = buildWindowsChocoScript(action, pkgList, mergedOptions);
-    const encodedPs = Buffer.from(psScript, 'utf16le').toString('base64');
-    const cmdLine = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + encodedPs;
+    const safeFileId = String(jobId).replace(/[^a-zA-Z0-9_-]/g, '');
+    const b64Script = Buffer.from(psScript, 'utf8').toString('base64');
+    const b64ChunkSize = 600;
+    const cmdLines = ['@echo off'];
+    const b64Ref = '%TEMP%\\cm_' + safeFileId + '.b64';
+    for (let i = 0; i < b64Script.length; i += b64ChunkSize) {
+      const chunk = b64Script.slice(i, i + b64ChunkSize);
+      cmdLines.push((i === 0 ? '>' : '>>') + '"' + b64Ref + '" echo ' + chunk);
+    }
+    const psLoader =
+      "$b=Join-Path $env:TEMP 'cm_" + safeFileId + ".b64';" +
+      "$p=Join-Path $env:TEMP 'cm_" + safeFileId + ".ps1';" +
+      "[IO.File]::WriteAllText($p,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-Content -Raw -LiteralPath $b)-replace '\\s','')));" +
+      'try{& $p}finally{Remove-Item -LiteralPath $p,$b -Force -ErrorAction SilentlyContinue}';
+    cmdLines.push('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + psLoader + '"');
+    const cmdLine = cmdLines.join('\r\n');
 
     const nowMs = Date.now();
     for (const nodeId of nodeIds) {
@@ -832,7 +846,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       runSchedulerTick();
       watchJobTimeouts();
     }, 30000);
-    logDebug('v1.3.8 initialized');
+    logDebug('v1.3.9 initialized');
   };
 
   function saveSmtpSettings(smtpInput) {
@@ -949,7 +963,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       });
     }
 
-    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.8' } }, (apiRes) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.9' } }, (apiRes) => {
       if (apiRes.statusCode !== 200) {
         apiRes.resume();
         return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
@@ -1064,7 +1078,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
-      version: "1.3.8",
+      version: "1.3.9",
       preselectedNodeId: rawNodeId,
       preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,

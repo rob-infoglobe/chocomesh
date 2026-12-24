@@ -2,6 +2,12 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.9 — 2026-12-23
+
+- Fixed the Windows `cmd.exe` 8,191-character command line truncation error (`'... is not recognized as an internal or external command'`) by sending the PowerShell runner as short, chunked UTF-8 base64 lines (`<= 600` chars each) written to `%TEMP%\cm_<jobId>.b64` with `@echo off` and leading redirection, then decoded, executed, and cleaned up in a short PowerShell launcher.
+- Fixed live output jumping back to the top during updates: added render deduplication, an **Auto-scroll** toggle (checked by default), scroll-to-bottom on both the outer container and every open target log box (and Timeline), and scroll-position preservation when auto-scroll is unchecked.
+- Added **Copy** buttons on each target output header and a **Copy all** button in the Live Output header (with a hidden `<textarea>` fallback for non-HTTPS MeshCentral origins).
+
 ## 1.3.8 — 2026-12-23
 
 - Added dynamic **Popular Packages** tracking: successfully installed/upgraded packages are saved (up to **10** entries) and shown at the top of the package list with install counts; when more than 10 distinct packages are recorded, the least-installed package (oldest on tie) is dropped.

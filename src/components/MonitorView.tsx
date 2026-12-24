@@ -63,7 +63,9 @@ export function MonitorView({
   const [collapsedHosts, setCollapsedHosts] = useState<Record<string, boolean>>({});
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [copiedHost, setCopiedHost] = useState<string | null>(null);
   const logContainerRef = useRef<HTMLDivElement>(null);
+  const hostScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const activeJob = useMemo(
     () => jobs.find((j) => j.id === activeJobId) || jobs[0] || null,
@@ -108,14 +110,26 @@ export function MonitorView({
   }, [activeJob, filteredLogs, hostFilter]);
 
   useEffect(() => {
-    if (autoScroll && logContainerRef.current) {
-      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-    }
+    if (!autoScroll) return;
+    const scrollAll = () => {
+      if (logContainerRef.current) {
+        logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+      }
+      if (viewMode === 'target') {
+        for (const el of Object.values(hostScrollRefs.current)) {
+          if (el) el.scrollTop = el.scrollHeight;
+        }
+      }
+    };
+    scrollAll();
+    const raf = requestAnimationFrame(scrollAll);
+    return () => cancelAnimationFrame(raf);
   }, [filteredLogs.length, autoScroll, viewMode]);
 
   useEffect(() => {
     setHostFilter('ALL');
     setCollapsedHosts({});
+    hostScrollRefs.current = {};
   }, [activeJob?.id]);
 
   if (!activeJob) {
@@ -148,13 +162,47 @@ export function MonitorView({
       Math.max(1, activeJob.machines.length)
   );
 
+  function copyText(text: string, onDone: () => void) {
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        onDone();
+      } catch {
+        // Ignore clipboard errors in restricted frames
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(onDone).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
+
   function handleCopyLogs() {
     const text = filteredLogs
       .map((l) => `[${l.timestamp}] [${l.hostname}] [${l.level.toUpperCase()}] ${l.message}`)
       .join('\n');
-    navigator.clipboard.writeText(text).then(() => {
+    copyText(text, () => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
+    });
+  }
+
+  function handleCopyHostLogs(hostname: string, logs: typeof filteredLogs) {
+    const text = logs
+      .map((l) => `[${l.timestamp}] [${hostname}] [${l.level.toUpperCase()}] ${l.message}`)
+      .join('\n');
+    copyText(text, () => {
+      setCopiedHost(hostname);
+      setTimeout(() => setCopiedHost((prev) => (prev === hostname ? null : prev)), 1800);
     });
   }
 
@@ -445,7 +493,7 @@ export function MonitorView({
               className="h-7 px-2.5 inline-flex items-center gap-1 text-xs text-slate-200 bg-[#1c2330] border border-[#334155] rounded hover:bg-[#263042] whitespace-nowrap"
             >
               <Copy className="w-3 h-3" />
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? 'Copied' : 'Copy all'}
             </button>
             <button
               type="button"
@@ -459,7 +507,10 @@ export function MonitorView({
         </div>
 
         {viewMode === 'target' ? (
-          <div className="terminal-scroll max-h-[520px] min-h-64 overflow-y-auto p-3 space-y-2.5">
+          <div
+            ref={logContainerRef}
+            className="terminal-scroll max-h-[520px] min-h-64 overflow-y-auto p-3 space-y-2.5"
+          >
             {groupedLogsByTarget.length === 0 ? (
               <p className="text-slate-500 font-mono text-xs p-2">Waiting for MeshAgent output...</p>
             ) : (
@@ -471,35 +522,52 @@ export function MonitorView({
                     key={group.hostname}
                     className="border border-[#262f3f] rounded-lg overflow-hidden bg-[#0d1117]"
                   >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCollapsedHosts((prev) => ({
-                          ...prev,
-                          [group.hostname]: !prev[group.hostname],
-                        }))
-                      }
-                      className="w-full px-3 py-2 bg-[#161c27] hover:bg-[#1c2434] border-b border-[#262f3f] flex items-center justify-between gap-3 text-left transition-colors"
-                    >
-                      <span className="flex items-center gap-2 font-mono text-xs font-semibold text-slate-100">
+                    <div className="w-full px-3 py-2 bg-[#161c27] hover:bg-[#1c2434] border-b border-[#262f3f] flex items-center justify-between gap-3 transition-colors">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedHosts((prev) => ({
+                            ...prev,
+                            [group.hostname]: !prev[group.hostname],
+                          }))
+                        }
+                        className="flex-1 min-w-0 flex items-center gap-2 font-mono text-xs font-semibold text-slate-100 text-left"
+                      >
                         {isCollapsed ? (
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         ) : (
-                          <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         )}
-                        {group.hostname}
-                      </span>
-                      <span className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
+                        <span className="truncate">{group.hostname}</span>
+                      </button>
+                      <span className="flex items-center gap-2.5 font-mono text-[11px] tabular-nums shrink-0">
                         <span className={meta.color}>
                           {meta.label} · {group.progress}%
                         </span>
                         <span className="text-slate-400">
                           {group.logs.length} line{group.logs.length === 1 ? '' : 's'}
                         </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCopyHostLogs(group.hostname, group.logs);
+                          }}
+                          className="h-6 px-2 inline-flex items-center gap-1 text-[11px] font-sans font-medium text-slate-200 bg-[#0d1117] border border-[#334155] rounded hover:border-blue-400 hover:bg-[#1e293b] whitespace-nowrap"
+                          title={`Copy output for ${group.hostname}`}
+                        >
+                          <Copy className="w-3 h-3" />
+                          {copiedHost === group.hostname ? 'Copied' : 'Copy'}
+                        </button>
                       </span>
-                    </button>
+                    </div>
                     {!isCollapsed && (
-                      <div className="terminal-scroll max-h-60 overflow-y-auto p-3 font-mono text-xs leading-relaxed space-y-1">
+                      <div
+                        ref={(el) => {
+                          hostScrollRefs.current[group.hostname] = el;
+                        }}
+                        className="terminal-scroll max-h-60 overflow-y-auto p-3 font-mono text-xs leading-relaxed space-y-1"
+                      >
                         {group.logs.length === 0 ? (
                           <p className="text-slate-500">Waiting for output from {group.hostname}...</p>
                         ) : (

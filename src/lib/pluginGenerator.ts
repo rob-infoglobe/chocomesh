@@ -474,10 +474,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
             '    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072',
             '    iex ((New-Object System.Net.WebClient).DownloadString(' + psQuote(safeUrl) + '))',
             '    \$choco = Find-ChocoExe',
-            "    if (-not \$choco) { Write-Output 'CHOCOMESH_ERROR=Chocolatey bootstrap finished but choco.exe was not found.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; exit 1 }",
+            "    if (-not \$choco) { Write-Output 'CHOCOMESH_ERROR=Chocolatey bootstrap finished but choco.exe was not found.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; return }",
             "    Write-Output ('[CHOCO] Chocolatey installed at ' + \$choco)",
           ].join('\\n')
-        : "    Write-Output 'CHOCOMESH_ERROR=Chocolatey is not installed and auto-bootstrap is disabled.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; exit 1",
+        : "    Write-Output 'CHOCOMESH_ERROR=Chocolatey is not installed and auto-bootstrap is disabled.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; return",
       '  } else {',
       "    Write-Output ('[CHOCO] Detected Chocolatey at ' + \$choco)",
       '  }',
@@ -627,8 +627,22 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     };
 
     const psScript = buildWindowsChocoScript(action, pkgList, mergedOptions);
-    const encodedPs = Buffer.from(psScript, 'utf16le').toString('base64');
-    const cmdLine = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + encodedPs;
+    const safeFileId = String(jobId).replace(/[^a-zA-Z0-9_-]/g, '');
+    const b64Script = Buffer.from(psScript, 'utf8').toString('base64');
+    const b64ChunkSize = 600;
+    const cmdLines = ['@echo off'];
+    const b64Ref = '%TEMP%\\\\cm_' + safeFileId + '.b64';
+    for (let i = 0; i < b64Script.length; i += b64ChunkSize) {
+      const chunk = b64Script.slice(i, i + b64ChunkSize);
+      cmdLines.push((i === 0 ? '>' : '>>') + '"' + b64Ref + '" echo ' + chunk);
+    }
+    const psLoader =
+      "\$b=Join-Path \$env:TEMP 'cm_" + safeFileId + ".b64';" +
+      "\$p=Join-Path \$env:TEMP 'cm_" + safeFileId + ".ps1';" +
+      "[IO.File]::WriteAllText(\$p,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((Get-Content -Raw -LiteralPath \$b)-replace '\\\\s','')));" +
+      'try{& \$p}finally{Remove-Item -LiteralPath \$p,\$b -Force -ErrorAction SilentlyContinue}';
+    cmdLines.push('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "' + psLoader + '"');
+    const cmdLine = cmdLines.join('\\r\\n');
 
     const nowMs = Date.now();
     for (const nodeId of nodeIds) {
@@ -2322,7 +2336,9 @@ module.exports = { consoleaction: consoleaction };
     .host-log-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: #161c27; border-bottom: 1px solid #262f3f; cursor: pointer; user-select: none; }
     .host-log-hd:hover { background: #1c2434; }
     .host-log-title { display: flex; align-items: center; gap: 8px; font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; color: #f1f5f9; }
-    .host-log-meta { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #94a3b8; font-family: ui-monospace, monospace; }
+    .host-log-meta { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #94a3b8; font-family: ui-monospace, monospace; }
+    .host-log-copy { height: 22px; padding: 0 8px; font-size: 11px; font-weight: 600; color: #cbd5e1; background: #0d1117; border: 1px solid #334155; border-radius: 5px; cursor: pointer; }
+    .host-log-copy:hover { background: #1e293b; border-color: #60a5fa; color: #f1f5f9; }
     .host-log-pre { margin: 0; padding: 10px 12px; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; max-height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
     .popular-count { color: #60a5fa; font-weight: 600; font-size: 11px; margin-left: 6px; }
     .prog-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #1f2735; font-size: 13px; }
@@ -2440,6 +2456,8 @@ module.exports = { consoleaction: consoleaction };
               <button id="logModeTargetBtn" type="button" class="active">By Target</button>
               <button id="logModeTimelineBtn" type="button">Timeline</button>
             </div>
+            <label class="row muted" style="gap:5px;cursor:pointer;"><input id="autoScrollLogs" type="checkbox" checked /> Auto-scroll</label>
+            <button id="copyAllLogBtn" type="button" class="btn btn-sm">Copy all</button>
             <button id="clearLogBtn" type="button" class="btn btn-sm">Clear</button>
           </div>
         </div>
@@ -3043,18 +3061,90 @@ module.exports = { consoleaction: consoleaction };
       return true;
     }
 
+    const hostLogScrollTops = new Map();
+    let lastRenderedLogSig = '';
+
+    function copyTextToClipboard(text, btn, defaultLabel) {
+      function flashCopied() {
+        if (!btn) return;
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = defaultLabel; }, 1600);
+      }
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text).then(flashCopied).catch(() => fallbackCopy());
+        return;
+      }
+      fallbackCopy();
+      function fallbackCopy() {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', 'readonly');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          flashCopied();
+        } catch (err) {}
+      }
+    }
+
+    function scrollLogsToBottom(targetWrap, timelineEl) {
+      if (timelineEl) timelineEl.scrollTop = timelineEl.scrollHeight;
+      if (targetWrap) {
+        const pres = targetWrap.querySelectorAll('.host-log-pre');
+        for (const p of pres) {
+          p.scrollTop = p.scrollHeight;
+        }
+        targetWrap.scrollTop = targetWrap.scrollHeight;
+      }
+    }
+
     function setLogViewMode(mode) {
       logViewMode = mode === 'timeline' ? 'timeline' : 'target';
       document.getElementById('logModeTargetBtn').classList.toggle('active', logViewMode === 'target');
       document.getElementById('logModeTimelineBtn').classList.toggle('active', logViewMode === 'timeline');
       document.getElementById('logByTarget').style.display = logViewMode === 'target' ? 'flex' : 'none';
       document.getElementById('logOutput').style.display = logViewMode === 'timeline' ? 'block' : 'none';
+      lastRenderedLogSig = '';
       renderLogsView();
     }
 
-    function renderLogsView() {
+    function renderLogsView(force) {
       const targetWrap = document.getElementById('logByTarget');
       const timelineEl = document.getElementById('logOutput');
+      const autoScrollEl = document.getElementById('autoScrollLogs');
+      const shouldAutoScroll = !autoScrollEl || autoScrollEl.checked;
+      const machineSig = latestJob && latestJob.machines
+        ? Object.values(latestJob.machines).map((m) => (m.hostname || m.nodeId) + ':' + (m.status || '') + ':' + (m.progress || 0)).join(',')
+        : '';
+      const sig = [
+        renderedLogJobId || '',
+        renderedLogEntries.length,
+        logViewMode,
+        Array.from(collapsedLogHosts).sort().join(','),
+        machineSig,
+      ].join('|');
+
+      if (!force && sig === lastRenderedLogSig) {
+        if (shouldAutoScroll) scrollLogsToBottom(targetWrap, timelineEl);
+        return;
+      }
+      lastRenderedLogSig = sig;
+
+      if (!shouldAutoScroll) {
+        const existingGroups = targetWrap.querySelectorAll('.host-log-group');
+        for (const g of existingGroups) {
+          const h = g.getAttribute('data-host');
+          const p = g.querySelector('.host-log-pre');
+          if (h && p) hostLogScrollTops.set(h, p.scrollTop);
+        }
+      }
+      const prevWrapScrollTop = targetWrap.scrollTop;
+      const prevTimelineScrollTop = timelineEl.scrollTop;
+
       if (!renderedLogEntries.length && (!latestJob || !latestJob.machines || Object.keys(latestJob.machines).length === 0)) {
         targetWrap.textContent = '';
         const waiting = document.createElement('div');
@@ -3068,7 +3158,6 @@ module.exports = { consoleaction: consoleaction };
       timelineEl.textContent = renderedLogEntries
         .map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg)
         .join('\\n');
-      timelineEl.scrollTop = timelineEl.scrollHeight;
 
       const byHost = new Map();
       const machineMeta = new Map();
@@ -3115,15 +3204,26 @@ module.exports = { consoleaction: consoleaction };
         stSpan.style.color = status === 'completed' ? '#4ade80' : status === 'failed' ? '#f87171' : '#60a5fa';
         const cntSpan = document.createElement('span');
         cntSpan.textContent = entries.length + ' line' + (entries.length === 1 ? '' : 's');
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'host-log-copy';
+        copyBtn.textContent = 'Copy';
+        copyBtn.title = 'Copy output for ' + hostname;
+        copyBtn.onclick = (e) => {
+          e.stopPropagation();
+          const text = entries.map((l) => '[' + l.ts + '] [' + hostname + '] ' + l.msg).join('\\n');
+          copyTextToClipboard(text, copyBtn, 'Copy');
+        };
         metaDiv.appendChild(stSpan);
         metaDiv.appendChild(cntSpan);
+        metaDiv.appendChild(copyBtn);
 
         hd.appendChild(title);
         hd.appendChild(metaDiv);
         hd.onclick = () => {
           if (collapsedLogHosts.has(hostname)) collapsedLogHosts.delete(hostname);
           else collapsedLogHosts.add(hostname);
-          renderLogsView();
+          renderLogsView(true);
         };
         group.appendChild(hd);
 
@@ -3134,9 +3234,21 @@ module.exports = { consoleaction: consoleaction };
             ? entries.map((l) => '[' + l.ts + '] ' + l.msg).join('\\n')
             : 'Waiting for output from ' + hostname + '...';
           group.appendChild(pre);
-          pre.scrollTop = pre.scrollHeight;
+          if (!shouldAutoScroll && hostLogScrollTops.has(hostname)) {
+            pre.scrollTop = hostLogScrollTops.get(hostname);
+          }
         }
         targetWrap.appendChild(group);
+      }
+
+      if (shouldAutoScroll) {
+        scrollLogsToBottom(targetWrap, timelineEl);
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => scrollLogsToBottom(targetWrap, timelineEl));
+        }
+      } else {
+        targetWrap.scrollTop = prevWrapScrollTop;
+        timelineEl.scrollTop = prevTimelineScrollTop;
       }
     }
 
@@ -3145,6 +3257,7 @@ module.exports = { consoleaction: consoleaction };
       if (renderedLogJobId !== job.id) {
         renderedLogJobId = job.id;
         renderedLogEntries = [];
+        lastRenderedLogSig = '';
       }
       if (job.logs.length > renderedLogEntries.length) {
         renderedLogEntries = job.logs.slice();
@@ -3225,9 +3338,23 @@ module.exports = { consoleaction: consoleaction };
     });
     document.getElementById('logModeTargetBtn').addEventListener('click', () => setLogViewMode('target'));
     document.getElementById('logModeTimelineBtn').addEventListener('click', () => setLogViewMode('timeline'));
+    document.getElementById('copyAllLogBtn').addEventListener('click', () => {
+      const btn = document.getElementById('copyAllLogBtn');
+      const text = renderedLogEntries
+        .map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg)
+        .join('\\n');
+      copyTextToClipboard(text, btn, 'Copy all');
+    });
+    document.getElementById('autoScrollLogs').addEventListener('change', (e) => {
+      if (e.target.checked) {
+        scrollLogsToBottom(document.getElementById('logByTarget'), document.getElementById('logOutput'));
+      }
+    });
     document.getElementById('clearLogBtn').addEventListener('click', () => {
       renderedLogEntries = [];
-      renderLogsView();
+      hostLogScrollTops.clear();
+      lastRenderedLogSig = '';
+      renderLogsView(true);
     });
 
     document.getElementById('clearPkgsBtn').addEventListener('click', () => {
