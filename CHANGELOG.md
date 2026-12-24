@@ -2,6 +2,11 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.10 — 2026-12-23
+
+- Fixed Top Bar interface mode detection and placement so **Chocolatey** reliably appears in MeshCentral's horizontal top bar: added `onmouseup="go("` / `onmousedown="go("` and top-bar label scanning (`My Server`, `My Devices`, `My Users`, `My Events`, `My Files`), added true on-screen viewport and `overflow: hidden` clipping checks (preventing hidden/off-screen Left Bar elements from blocking Top Bar injection), added post-insert clipping verification with clean `TD`/`LI` wrapper removal and a guaranteed-visible Top Bar fallback (`z-index: 9999`), and added a lightweight watcher that automatically moves the button when switching between Left Bar and Top Bar modes or when the header finishes rendering.
+- Bound capture-phase `mousedown` alongside `click` on sibling nav items so MeshCentral tabs that navigate on `onmouseup` cleanly close the Chocolatey panel and restore selection styles.
+
 ## 1.3.9 — 2026-12-23
 
 - Fixed the Windows `cmd.exe` 8,191-character command line truncation error (`'... is not recognized as an internal or external command'`) by sending the PowerShell runner as short, chunked UTF-8 base64 lines (`<= 600` chars each) written to `%TEMP%\cm_<jobId>.b64` with `@echo off` and leading redirection, then decoded, executed, and cleaned up in a short PowerShell launcher.

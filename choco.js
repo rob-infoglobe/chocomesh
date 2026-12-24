@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.3.9
+ * Version: 1.3.10
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -846,7 +846,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       runSchedulerTick();
       watchJobTimeouts();
     }, 30000);
-    logDebug('v1.3.9 initialized');
+    logDebug('v1.3.10 initialized');
   };
 
   function saveSmtpSettings(smtpInput) {
@@ -963,7 +963,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       });
     }
 
-    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.9' } }, (apiRes) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.10' } }, (apiRes) => {
       if (apiRes.statusCode !== 200) {
         apiRes.resume();
         return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
@@ -1078,7 +1078,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
-      version: "1.3.9",
+      version: "1.3.10",
       preselectedNodeId: rawNodeId,
       preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,
@@ -1558,34 +1558,186 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   };
 
   obj.onWebUIStartupEnd = function () {
-    function isVisible(el) {
+    function isOnScreenVisible(el) {
       if (!el || !el.getBoundingClientRect) return false;
       var rect = el.getBoundingClientRect();
-      if (!(rect.width > 0 && rect.height > 0)) return false;
+      if (!(rect.width > 4 && rect.height > 4)) return false;
+      var vw = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 1920;
+      var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 1080;
+      if (rect.right <= 4 || rect.left >= vw - 4 || rect.bottom <= 4 || rect.top >= vh - 4) return false;
       var cur = el;
       while (cur && cur.nodeType === 1) {
         var style = window.getComputedStyle ? window.getComputedStyle(cur) : null;
-        if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+        if (style) {
+          if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+          if (style.opacity !== '' && parseFloat(style.opacity) <= 0.05) return false;
+          if (cur !== el && cur.getBoundingClientRect) {
+            var ov = style.overflow || '';
+            var ovX = style.overflowX || '';
+            var ovY = style.overflowY || '';
+            var clipsX = ov === 'hidden' || ov === 'clip' || ovX === 'hidden' || ovX === 'clip';
+            var clipsY = ov === 'hidden' || ov === 'clip' || ovY === 'hidden' || ovY === 'clip';
+            if (clipsX || clipsY) {
+              var pr = cur.getBoundingClientRect();
+              if (clipsX && (rect.right <= pr.left + 2 || rect.left >= pr.right - 2)) return false;
+              if (clipsY && (rect.bottom <= pr.top + 2 || rect.top >= pr.bottom - 2)) return false;
+            }
+          }
+        }
         cur = cur.parentElement;
       }
       return true;
     }
 
-    var existingNav = document.getElementById('chocoTopNavItem');
-    if (existingNav) {
-      if (isVisible(existingNav) && existingNav.getAttribute('data-choco-fallback') !== '1') return;
-      if (existingNav.parentElement) existingNav.parentElement.removeChild(existingNav);
+    function removeExistingNav() {
+      var oldNav = document.getElementById('chocoTopNavItem');
+      if (!oldNav) return;
+      var p = oldNav.parentElement;
+      if (p && p.getAttribute && p.getAttribute('data-choco-wrap') === '1' && p.parentElement) {
+        p.parentElement.removeChild(p);
+      } else if (p) {
+        p.removeChild(oldNav);
+      }
     }
 
-    function firstVisible(selectors) {
+    function firstVisibleMatching(selectors, predicate) {
       for (var i = 0; i < selectors.length; i++) {
-        var nodes = document.querySelectorAll(selectors[i]);
+        var nodes;
+        try {
+          nodes = document.querySelectorAll(selectors[i]);
+        } catch (err) {
+          continue;
+        }
         for (var j = 0; j < nodes.length; j++) {
-          if (isVisible(nodes[j])) return nodes[j];
+          var node = nodes[j];
+          if (node.id === 'chocoTopNavItem' || (node.closest && node.closest('[data-choco-wrap="1"]'))) continue;
+          if (isOnScreenVisible(node) && (!predicate || predicate(node))) return node;
         }
       }
       return null;
     }
+
+    function findLeftAnchor() {
+      return firstVisibleMatching([
+        '#LeftMenuMyServer',
+        '#LeftMenuMyEvents',
+        '#LeftMenuMyUsers',
+        '#LeftMenuMyFiles',
+        '#LeftMenuMyDevices',
+        '#MainLeft [onclick*="go("]',
+        '#MainLeft [onmouseup*="go("]',
+        '#LeftMenu [onclick*="go("]',
+        '#LeftMenu [onmouseup*="go("]'
+      ], function (el) {
+        var r = el.getBoundingClientRect();
+        return r.left < 140;
+      });
+    }
+
+    function findTopAnchor() {
+      var explicit = firstVisibleMatching([
+        '#MainMenuMyServer',
+        '#MainMenuMyEvents',
+        '#MainMenuMyUsers',
+        '#MainMenuMyFiles',
+        '#MainMenuMyDevices',
+        '#MainMenuMyAccount',
+        '#MainMenu [onclick*="go("]',
+        '#MainMenu [onmouseup*="go("]',
+        '#MainMenu [onmousedown*="go("]',
+        '#TopMenu [onclick*="go("]',
+        '#TopMenu [onmouseup*="go("]',
+        '#topbar [onclick*="go("]',
+        '#topbar [onmouseup*="go("]',
+        '#p1menu [onclick*="go("]',
+        '#p1menu [onmouseup*="go("]',
+        '#menuBar [onclick*="go("]',
+        '#menuBar [onmouseup*="go("]',
+        '#MainTop [onclick*="go("]',
+        '#MainTop [onmouseup*="go("]',
+        '#masthead [onclick*="go("]',
+        '#masthead [onmouseup*="go("]',
+        '#topmenu [onclick*="go("]',
+        '#topmenu [onmouseup*="go("]',
+        '#navmenu [onclick*="go("]',
+        '#navmenu [onmouseup*="go("]',
+        '#header [onclick*="go("]',
+        '#header [onmouseup*="go("]'
+      ], function (el) {
+        var r = el.getBoundingClientRect();
+        return r.top < 140;
+      });
+      if (explicit) return explicit;
+
+      // Generic go() attribute scan for horizontal top-bar tabs (supports onmouseup/onclick/onmousedown)
+      var goMatch = firstVisibleMatching([
+        'a[onmouseup*="go("]', 'div[onmouseup*="go("]', 'td[onmouseup*="go("]', 'span[onmouseup*="go("]', 'button[onmouseup*="go("]', 'li[onmouseup*="go("]',
+        'a[onclick*="go("]', 'div[onclick*="go("]', 'td[onclick*="go("]', 'span[onclick*="go("]', 'button[onclick*="go("]', 'li[onclick*="go("]',
+        'a[onmousedown*="go("]', 'div[onmousedown*="go("]', 'td[onmousedown*="go("]', 'span[onmousedown*="go("]'
+      ], function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.top >= 140 || r.height < 18 || r.height > 80) return false;
+        if (el.closest && (el.closest('#MainLeft') || el.closest('#LeftMenu'))) return false;
+        return r.width >= 36;
+      });
+      if (goMatch) return goMatch;
+
+      // Last-resort text scan for MeshCentral's Top Bar labels near the top of the page
+      var labelRe = /^\s*(my\s+server|my\s+devices|my\s+users|my\s+events|my\s+files)\s*$/i;
+      var textCandidates = document.querySelectorAll('a, button, td, span, div, li');
+      for (var t = 0; t < textCandidates.length; t++) {
+        var el = textCandidates[t];
+        if (el.id === 'chocoTopNavItem') continue;
+        if (el.children && el.children.length > 2) continue;
+        if (!labelRe.test(el.textContent || '')) continue;
+        if (!isOnScreenVisible(el)) continue;
+        var tr = el.getBoundingClientRect();
+        if (tr.top < 140 && tr.height >= 18 && tr.height <= 70) {
+          if (el.closest && (el.closest('#MainLeft') || el.closest('#LeftMenu'))) continue;
+          return el;
+        }
+      }
+      return null;
+    }
+
+    function scheduleWatcher() {
+      if (window.__chocoNavWatchStarted || typeof setInterval !== 'function') return;
+      window.__chocoNavWatchStarted = true;
+      var retryDelays = [400, 1200, 2500];
+      for (var d = 0; d < retryDelays.length; d++) {
+        setTimeout(function () {
+          pluginHandler['choco'].onWebUIStartupEnd();
+        }, retryDelays[d]);
+      }
+      setInterval(function () {
+        var cur = document.getElementById('chocoTopNavItem');
+        if (!cur || !isOnScreenVisible(cur) || cur.getAttribute('data-choco-fallback') === '1') {
+          pluginHandler['choco'].onWebUIStartupEnd();
+          return;
+        }
+        var curMode = cur.getAttribute('data-choco-mode');
+        if (curMode === 'left' && !findLeftAnchor() && findTopAnchor()) {
+          pluginHandler['choco'].onWebUIStartupEnd();
+        } else if (curMode === 'top' && !findTopAnchor() && findLeftAnchor()) {
+          pluginHandler['choco'].onWebUIStartupEnd();
+        }
+      }, 2500);
+    }
+
+    scheduleWatcher();
+
+    var leftAnchor = findLeftAnchor();
+    var topAnchor = leftAnchor ? null : findTopAnchor();
+
+    var existingNav = document.getElementById('chocoTopNavItem');
+    if (existingNav && isOnScreenVisible(existingNav)) {
+      var exMode = existingNav.getAttribute('data-choco-mode');
+      var exFallback = existingNav.getAttribute('data-choco-fallback') === '1';
+      if (leftAnchor && exMode === 'left' && !exFallback) return;
+      if (!leftAnchor && topAnchor && exMode === 'top' && !exFallback) return;
+      if (!leftAnchor && !topAnchor && exFallback) return;
+    }
+    if (existingNav) removeExistingNav();
 
     function buildCubeIcon(size, strokeWidth) {
       var svgNS = 'http://www.w3.org/2000/svg';
@@ -1617,28 +1769,22 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     function bindSiblingClose(scope) {
       if (!scope) return;
-      var siblings = scope.querySelectorAll('a, div[onclick], td[onclick], span[onclick], button');
+      var siblings = scope.querySelectorAll('a, div[onclick], div[onmouseup], td[onclick], td[onmouseup], span[onclick], span[onmouseup], button, li[onclick], li[onmouseup]');
       for (var i = 0; i < siblings.length; i++) {
         var el = siblings[i];
         if (el.id === 'chocoTopNavItem' || el.getAttribute('data-choco-bound') === '1') continue;
         el.setAttribute('data-choco-bound', '1');
         // Capture phase ensures we restore the previous native item's class/style
-        // right before MeshCentral's own click handler switches selection.
-        el.addEventListener('click', function () {
+        // right before MeshCentral's own onclick/onmouseup handler switches selection.
+        var closeHandler = function () {
           pluginHandler['choco'].chocoHideTab(false);
-        }, true);
+        };
+        el.addEventListener('mousedown', closeHandler, true);
+        el.addEventListener('click', closeHandler, true);
       }
     }
 
-    // 1. Check visible Left Bar interface first
-    var leftAnchor = firstVisible([
-      '#LeftMenuMyServer',
-      '#LeftMenuMyEvents',
-      '#LeftMenuMyDevices',
-      '#MainLeft a[onclick*="go(4)"]',
-      '#MainLeft a[onclick*="go(1)"]'
-    ]);
-
+    // 1. Visible Left Bar interface
     if (leftAnchor && leftAnchor.parentElement) {
       var lHost = leftAnchor.parentElement;
       var lRect = leftAnchor.getBoundingClientRect();
@@ -1700,47 +1846,15 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       return;
     }
 
-    // 2. Check visible Top Interface (horizontal tab bar)
-    var topAnchor = firstVisible([
-      '#MainMenuMyServer',
-      '#MainMenuMyEvents',
-      '#MainMenuMyUsers',
-      '#MainMenuMyFiles',
-      '#MainMenuMyDevices',
-      '#MainMenu a[onclick*="go("]',
-      '#MainMenu div[onclick*="go("]',
-      '#MainMenu td[onclick*="go("]',
-      '#MainMenu span[onclick*="go("]',
-      '#MainMenu button[onclick*="go("]',
-      '#TopMenu a[onclick*="go("]',
-      '#TopMenu div[onclick*="go("]',
-      '#TopMenu td[onclick*="go("]',
-      '#p1menu a[onclick*="go("]',
-      '#p1menu div[onclick*="go("]',
-      '#menuBar a[onclick*="go("]',
-      '#MainTop a[onclick*="go("]',
-      '#masthead a[onclick*="go("]',
-      '#masthead div[onclick*="go("]',
-      '#masthead td[onclick*="go("]',
-      '#masthead span[onclick*="go("]',
-      'a[onclick*="go(4)"]',
-      'div[onclick*="go(4)"]',
-      'td[onclick*="go(4)"]',
-      'span[onclick*="go(4)"]',
-      'a[onclick*="go(1)"]',
-      'div[onclick*="go(1)"]',
-      'td[onclick*="go(1)"]',
-      'span[onclick*="go(1)"]'
-    ]);
-
+    // 2. Visible Top Bar interface (horizontal tabs)
     if (topAnchor && topAnchor.parentElement) {
       var tHost = topAnchor.parentElement;
       var tStyle = window.getComputedStyle ? window.getComputedStyle(topAnchor) : null;
       var tRect = topAnchor.getBoundingClientRect();
-      var baseColor = (tStyle && tStyle.color && tStyle.color !== 'rgb(0, 0, 0)') ? tStyle.color : '#ffffff';
+      var baseColor = (tStyle && tStyle.color) ? tStyle.color : '#ffffff';
       var tFont = tStyle && tStyle.fontFamily ? tStyle.fontFamily : 'system-ui, -apple-system, sans-serif';
       var tFontSize = tStyle && tStyle.fontSize ? tStyle.fontSize : '13px';
-      var tHeight = tRect.height >= 26 && tRect.height <= 64 ? Math.round(tRect.height) : 36;
+      var tHeight = tRect.height >= 24 && tRect.height <= 64 ? Math.round(tRect.height) : 34;
 
       var tBtn = document.createElement('button');
       tBtn.id = 'chocoTopNavItem';
@@ -1755,9 +1869,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       tBtn.style.gap = '6px';
       tBtn.style.flexShrink = '0';
       tBtn.style.position = 'relative';
-      tBtn.style.zIndex = '10';
+      tBtn.style.zIndex = '20';
       tBtn.style.height = tHeight + 'px';
-      tBtn.style.padding = '0 14px';
+      tBtn.style.padding = '0 12px';
       tBtn.style.margin = '0 2px';
       tBtn.style.background = 'transparent';
       tBtn.style.color = baseColor;
@@ -1792,14 +1906,17 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       };
 
       var toInsert = tBtn;
-      if (topAnchor.tagName === 'TD') {
+      if (topAnchor.tagName === 'TD' || tHost.tagName === 'TR') {
         var td = document.createElement('td');
+        td.setAttribute('data-choco-wrap', '1');
         td.style.padding = '0';
+        td.style.whiteSpace = 'nowrap';
         td.style.verticalAlign = 'middle';
         td.appendChild(tBtn);
         toInsert = td;
-      } else if (topAnchor.tagName === 'LI') {
+      } else if (topAnchor.tagName === 'LI' || tHost.tagName === 'UL' || tHost.tagName === 'OL') {
         var li = document.createElement('li');
+        li.setAttribute('data-choco-wrap', '1');
         li.style.display = 'inline-flex';
         li.style.alignItems = 'center';
         li.appendChild(tBtn);
@@ -1812,12 +1929,16 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         tHost.appendChild(toInsert);
       }
 
-      var topScope = (tHost.closest && tHost.closest('#MainMenu, #TopMenu, #p1menu, #menuBar, #MainTop, #masthead, table')) || tHost;
-      bindSiblingClose(topScope);
-      return;
+      // If the inserted button ended up clipped off-screen by a narrow/overflow-hidden bar, fall through to the floating button
+      if (isOnScreenVisible(tBtn)) {
+        var topScope = (tHost.closest && tHost.closest('#MainMenu, #TopMenu, #topbar, #p1menu, #menuBar, #MainTop, #masthead, #topmenu, #navmenu, #header, table')) || tHost;
+        bindSiblingClose(topScope);
+        return;
+      }
+      removeExistingNav();
     }
 
-    // 3. Fallback floating button if a custom theme uses non-standard nav IDs
+    // 3. Guaranteed-visible Top Bar fallback button (used if theme uses non-standard or clipped nav markup)
     var fallbackBtn = document.createElement('button');
     fallbackBtn.id = 'chocoTopNavItem';
     fallbackBtn.type = 'button';
@@ -1826,31 +1947,30 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     fallbackBtn.setAttribute('data-choco-orig-bg', '#1d4ed8');
     fallbackBtn.setAttribute('data-choco-orig-color', '#ffffff');
     fallbackBtn.setAttribute('data-choco-orig-radius', '6px');
-    fallbackBtn.textContent = 'Chocolatey';
+    fallbackBtn.style.display = 'inline-flex';
+    fallbackBtn.style.alignItems = 'center';
+    fallbackBtn.style.gap = '6px';
     fallbackBtn.style.position = 'fixed';
-    fallbackBtn.style.top = '10px';
-    fallbackBtn.style.right = '220px';
-    fallbackBtn.style.zIndex = '999';
+    fallbackBtn.style.top = '8px';
+    fallbackBtn.style.right = '240px';
+    fallbackBtn.style.zIndex = '9999';
     fallbackBtn.style.background = '#1d4ed8';
     fallbackBtn.style.color = '#ffffff';
-    fallbackBtn.style.border = '0';
+    fallbackBtn.style.border = '1px solid rgba(255,255,255,0.22)';
     fallbackBtn.style.borderRadius = '6px';
     fallbackBtn.style.padding = '6px 12px';
     fallbackBtn.style.fontSize = '12px';
     fallbackBtn.style.fontWeight = '600';
     fallbackBtn.style.cursor = 'pointer';
+    fallbackBtn.style.boxShadow = '0 2px 8px rgba(0,0,0,0.35)';
+    fallbackBtn.appendChild(buildCubeIcon(14, 2));
+    var fLabel = document.createElement('span');
+    fLabel.textContent = 'Chocolatey';
+    fallbackBtn.appendChild(fLabel);
     fallbackBtn.onclick = function () {
       pluginHandler['choco'].chocoOpenTab();
     };
     document.body.appendChild(fallbackBtn);
-
-    // Retry briefly in case MeshCentral renders or switches the Top Bar after startup
-    if (!window.__chocoTopRetryDone && typeof setTimeout === 'function') {
-      window.__chocoTopRetryDone = true;
-      setTimeout(function () {
-        pluginHandler['choco'].onWebUIStartupEnd();
-      }, 600);
-    }
   };
 
   obj.onDeviceRefreshEnd = function () {
