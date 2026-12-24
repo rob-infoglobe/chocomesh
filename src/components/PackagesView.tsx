@@ -23,10 +23,12 @@ import {
   ChocoPackage,
   DeployOptions,
   EndpointMachine,
+  PopularPackageRecord,
 } from '../types';
 
 interface PackagesViewProps {
   endpoints: EndpointMachine[];
+  popularPackages: PopularPackageRecord[];
   selectedPackages: ChocoPackage[];
   onTogglePackage: (pkg: ChocoPackage) => void;
   onAddCustomPackage: (id: string) => void;
@@ -45,6 +47,7 @@ interface PackagesViewProps {
 
 export function PackagesView({
   endpoints,
+  popularPackages,
   selectedPackages,
   onTogglePackage,
   onAddCustomPackage,
@@ -177,10 +180,55 @@ export function PackagesView({
     [endpoints, selectedMachineIds]
   );
 
+  const popularById = useMemo(() => {
+    const map = new Map<string, PopularPackageRecord>();
+    for (const p of popularPackages) {
+      map.set(p.id.toLowerCase(), p);
+    }
+    return map;
+  }, [popularPackages]);
+
+  const displayedPackages = useMemo(() => {
+    const q = searchQuery.trim();
+    if (q || category !== 'All') return packages;
+    const pkgMap = new Map(packages.map((p) => [p.id.toLowerCase(), p]));
+    const seen = new Set<string>();
+    const merged: ChocoPackage[] = [];
+    for (const pop of popularPackages.slice(0, 10)) {
+      const key = pop.id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const match = pkgMap.get(key) || CURATED_PACKAGES.find((c) => c.id.toLowerCase() === key);
+      if (match) {
+        merged.push(match);
+      } else {
+        merged.push({
+          id: pop.id,
+          title: pop.title || pop.id,
+          version: 'latest',
+          summary: 'Installed via ChocoMesh — kept in Popular Packages (up to 10).',
+          authors: 'Popular Package',
+          downloads: 0,
+          category: 'Popular',
+          source: 'catalog',
+        });
+      }
+    }
+    for (const pkg of packages) {
+      const key = pkg.id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(pkg);
+    }
+    return merged;
+  }, [packages, popularPackages, searchQuery, category]);
+
   const onlineCount = endpoints.filter((e) => e.online).length;
   const missingChocoCount = endpoints.filter((e) => e.online && !e.chocoInstalled).length;
   const canLaunch =
-    selectedPackages.length > 0 && selectedMachineIds.length > 0 && !isDeploying;
+    selectedMachineIds.length > 0 &&
+    (selectedPackages.length > 0 || options.upgradeOutdated) &&
+    !isDeploying;
 
   function handleCustomSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -324,7 +372,7 @@ export function PackagesView({
                       <td className="px-4 py-3.5"><div className="h-4 w-12 bg-slate-700 rounded ml-auto" /></td>
                     </tr>
                   ))
-                ) : packages.length === 0 ? (
+                ) : displayedPackages.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-6 py-12 text-center">
                       <p className="text-sm font-medium text-slate-200">
@@ -338,8 +386,9 @@ export function PackagesView({
                     </td>
                   </tr>
                 ) : (
-                  packages.map((pkg) => {
+                  displayedPackages.map((pkg) => {
                     const checked = selectedPkgSet.has(pkg.id);
+                    const popRecord = popularById.get(pkg.id.toLowerCase());
                     return (
                       <tr
                         key={pkg.id}
@@ -367,6 +416,11 @@ export function PackagesView({
                             <span className="font-mono text-xs text-slate-400">
                               {pkg.id}
                             </span>
+                            {popRecord && (
+                              <span className="text-[11px] font-semibold text-blue-400">
+                                Popular · {popRecord.count} install{popRecord.count === 1 ? '' : 's'}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-slate-400 mt-0.5 line-clamp-1">
                             {pkg.summary}
@@ -432,7 +486,9 @@ export function PackagesView({
               </div>
               {selectedPackages.length === 0 ? (
                 <p className="text-xs text-slate-500">
-                  No packages queued yet. Select packages from the catalog above.
+                  {options.upgradeOutdated
+                    ? 'No new packages queued — will run choco outdated and update outdated apps.'
+                    : 'No packages queued yet. Select packages from the catalog above.'}
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5 text-xs font-mono text-slate-200">
@@ -468,6 +524,25 @@ export function PackagesView({
                   </span>
                   <span className="text-xs text-slate-400">
                     Bootstraps via official TLS 1.2 PowerShell script before installing packages
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={options.upgradeOutdated}
+                  onChange={(e) =>
+                    onChangeOptions({ ...options, upgradeOutdated: e.target.checked })
+                  }
+                  className="mt-1 h-4 w-4 rounded border-slate-600 bg-[#0d1117] accent-blue-500"
+                />
+                <span>
+                  <span className="font-medium text-slate-100 block">
+                    Run <span className="font-mono text-xs text-blue-300">choco outdated</span> and update outdated apps
+                  </span>
+                  <span className="text-xs text-slate-400">
+                    Checks for unpinned outdated packages and runs <span className="font-mono">choco upgrade all</span> automatically
                   </span>
                 </span>
               </label>
@@ -569,7 +644,9 @@ export function PackagesView({
               {!isDeploying && <Play className="w-3.5 h-3.5 hidden" />}
               {isDeploying
                 ? 'Starting deployment...'
-                : `Run ${action} on ${selectedMachineIds.length} machine${selectedMachineIds.length === 1 ? '' : 's'}`}
+                : selectedPackages.length === 0 && options.upgradeOutdated
+                  ? `Check outdated & update on ${selectedMachineIds.length} machine${selectedMachineIds.length === 1 ? '' : 's'}`
+                  : `Run ${action}${options.upgradeOutdated ? ' + update outdated' : ''} on ${selectedMachineIds.length} machine${selectedMachineIds.length === 1 ? '' : 's'}`}
             </button>
 
             <p className="text-[11px] text-slate-400">

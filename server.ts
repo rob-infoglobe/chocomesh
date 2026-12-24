@@ -416,6 +416,30 @@ function scheduleMachineSimulation(
     elapsed += 400;
   }
 
+  if (job.options.upgradeOutdated) {
+    schedule(elapsed, () => {
+      machine.status = 'installing';
+      machine.currentPackage = 'outdated-check';
+      machine.progress = Math.max(machine.progress, 92);
+      pushLog(record, machine, 'info', '[CHOCO] Checking for outdated packages (choco outdated)...');
+      sendSse(record, 'job_update', job);
+    });
+    elapsed += 650;
+
+    schedule(elapsed, () => {
+      pushLog(record, machine, 'stdout', '[CHOCO] Outdated: curl (8.10.1 -> 8.11.1)');
+      pushLog(record, machine, 'info', '[CHOCO] Upgrading 1 outdated package(s): choco upgrade all -y --no-progress');
+      sendSse(record, 'job_update', job);
+    });
+    elapsed += 700;
+
+    schedule(elapsed, () => {
+      pushLog(record, machine, 'stdout', 'Upgraded curl to v8.11.1 successfully.');
+      sendSse(record, 'job_update', job);
+    });
+    elapsed += 350;
+  }
+
   schedule(elapsed, () => {
     machine.status = 'completed';
     machine.currentPackage = null;
@@ -426,7 +450,9 @@ function scheduleMachineSimulation(
       record,
       machine,
       'success',
-      `Completed ${pkgCount} package${pkgCount === 1 ? '' : 's'} with exit code 0.`
+      pkgCount > 0
+        ? `Completed ${pkgCount} package${pkgCount === 1 ? '' : 's'}${job.options.upgradeOutdated ? ' + outdated check' : ''} with exit code 0.`
+        : 'Outdated package check and upgrade completed with exit code 0.'
     );
     sendSse(record, 'job_update', job);
     finalizeJobIfDone(record, smtp);
@@ -497,8 +523,9 @@ async function startServer() {
     if (!Array.isArray(machines) || machines.length === 0 || machines.length > 50) {
       return res.status(400).json({ error: 'Select between 1 and 50 target machines.' });
     }
-    if (!Array.isArray(packages) || packages.length === 0 || packages.length > 20) {
-      return res.status(400).json({ error: 'Select between 1 and 20 Chocolatey packages.' });
+    const upgradeOutdated = Boolean(options?.upgradeOutdated ?? true);
+    if (!Array.isArray(packages) || packages.length > 20 || (packages.length === 0 && !upgradeOutdated)) {
+      return res.status(400).json({ error: 'Select between 1 and 20 Chocolatey packages (or enable outdated updates).' });
     }
 
     const safePackages = packages
@@ -508,12 +535,13 @@ async function startServer() {
       }))
       .filter((p: { id: string }) => PACKAGE_ID_REGEX.test(p.id));
 
-    if (safePackages.length === 0) {
+    if (safePackages.length === 0 && !upgradeOutdated) {
       return res.status(400).json({ error: 'No valid Chocolatey package IDs supplied.' });
     }
 
     const safeOptions: DeployOptions = {
       autoBootstrapChoco: Boolean(options?.autoBootstrapChoco ?? true),
+      upgradeOutdated,
       confirmYes: Boolean(options?.confirmYes ?? true),
       ignoreChecksums: Boolean(options?.ignoreChecksums ?? false),
       noProgress: Boolean(options?.noProgress ?? true),

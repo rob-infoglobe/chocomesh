@@ -23,6 +23,7 @@ import {
   EndpointMachine,
   NavSection,
   PluginMetadataConfig,
+  PopularPackageRecord,
   SmtpConfig,
   UpdateSchedule,
 } from './types';
@@ -31,6 +32,7 @@ const STORAGE_KEYS = {
   schedules: 'chocomesh_schedules_v1',
   smtp: 'chocomesh_smtp_v1',
   meta: 'chocomesh_plugin_meta_v1',
+  popular: 'chocomesh_popular_v1',
 };
 
 const SECTION_LABELS: Record<NavSection, string> = {
@@ -66,6 +68,7 @@ export default function App() {
   ]);
   const [options, setOptions] = useState<DeployOptions>({
     autoBootstrapChoco: true,
+    upgradeOutdated: true,
     confirmYes: true,
     ignoreChecksums: false,
     noProgress: true,
@@ -74,6 +77,10 @@ export default function App() {
     concurrency: 5,
     extraArgs: '',
   });
+  const [popularPackages, setPopularPackages] = useState<PopularPackageRecord[]>(() =>
+    loadJson<PopularPackageRecord[]>(STORAGE_KEYS.popular, [])
+  );
+  const recordedInstallsRef = useRef<Set<string>>(new Set());
 
   const [jobs, setJobs] = useState<DeploymentJob[]>([]);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -119,6 +126,53 @@ export default function App() {
   }, [pluginMeta]);
 
   useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.popular, JSON.stringify(popularPackages));
+  }, [popularPackages]);
+
+  function recordPopularFromJob(job: DeploymentJob) {
+    if (job.action !== 'install' && job.action !== 'upgrade') return;
+    if (!Array.isArray(job.packages) || job.packages.length === 0) return;
+    const newlyCompleted = job.machines.filter((m) => {
+      if (m.status !== 'completed') return false;
+      const key = `${job.id}:${m.machineId}`;
+      if (recordedInstallsRef.current.has(key)) return false;
+      recordedInstallsRef.current.add(key);
+      return true;
+    });
+    if (newlyCompleted.length === 0) return;
+
+    const now = new Date().toISOString();
+    setPopularPackages((prev) => {
+      const byId = new Map<string, PopularPackageRecord>(
+        prev.map((item) => [item.id.toLowerCase(), { ...item }])
+      );
+      for (const _m of newlyCompleted) {
+        for (const pkg of job.packages) {
+          const id = pkg.id.trim();
+          if (!id || id.toLowerCase() === 'all') continue;
+          const key = id.toLowerCase();
+          const existing = byId.get(key);
+          if (existing) {
+            existing.count += 1;
+            existing.lastInstalledAt = now;
+          } else {
+            const meta = CURATED_PACKAGES.find((c) => c.id.toLowerCase() === key);
+            byId.set(key, {
+              id,
+              title: meta ? meta.title : id,
+              count: 1,
+              lastInstalledAt: now,
+            });
+          }
+        }
+      }
+      return Array.from(byId.values())
+        .sort((a, b) => b.count - a.count || b.lastInstalledAt.localeCompare(a.lastInstalledAt))
+        .slice(0, 10);
+    });
+  }
+
+  useEffect(() => {
     const sources = eventSourcesRef.current;
     return () => {
       for (const es of sources.values()) {
@@ -151,6 +205,7 @@ export default function App() {
         if (!exists) return [updated, ...prev];
         return prev.map((j) => (j.id === updated.id ? { ...updated, logs: j.logs.length >= updated.logs.length ? j.logs : updated.logs } : j));
       });
+      recordPopularFromJob(updated);
       if (updated.status !== 'running') {
         es.close();
         eventSourcesRef.current.delete(jobId);
@@ -223,8 +278,13 @@ export default function App() {
       overrideMachines || endpoints.filter((m) => selectedMachineIds.includes(m.id));
     const targetPackages =
       overridePackages || selectedPackages.map((p) => ({ id: p.id, version: p.version }));
+    const effectiveOptions =
+      overrideAutoBootstrap === undefined
+        ? options
+        : { ...options, autoBootstrapChoco: overrideAutoBootstrap };
 
-    if (targetMachines.length === 0 || targetPackages.length === 0) return;
+    if (targetMachines.length === 0) return;
+    if (targetPackages.length === 0 && !effectiveOptions.upgradeOutdated) return;
 
     setIsDeploying(true);
     setDeployError(null);
@@ -242,10 +302,7 @@ export default function App() {
             simulateFailure: m.simulateFailure,
           })),
           packages: targetPackages,
-          options:
-            overrideAutoBootstrap === undefined
-              ? options
-              : { ...options, autoBootstrapChoco: overrideAutoBootstrap },
+          options: effectiveOptions,
           smtp,
         }),
       });
@@ -438,6 +495,7 @@ export default function App() {
           {activeSection === 'deploy' && (
             <PackagesView
               endpoints={endpoints}
+              popularPackages={popularPackages}
               selectedPackages={selectedPackages}
               onTogglePackage={togglePackage}
               onAddCustomPackage={addCustomPackage}

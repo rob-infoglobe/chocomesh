@@ -2,6 +2,17 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.8 — 2026-12-23
+
+- Added dynamic **Popular Packages** tracking: successfully installed/upgraded packages are saved (up to **10** entries) and shown at the top of the package list with install counts; when more than 10 distinct packages are recorded, the least-installed package (oldest on tie) is dropped.
+- Organized **Live Output Stream** **By Target** by default (with a **Timeline** toggle), displaying collapsible per-hostname log sections with status, progress %, and line count during multi-target deployments.
+- Added a **Run `choco outdated` and update outdated apps** deployment option (checked by default) that checks for unpinned outdated packages and runs `choco upgrade all`, preserves any failing exit code from the primary install step, and allows running outdated updates even with no new packages queued.
+
+## 1.3.7 — 2026-12-23
+
+- Fixed the sidebar bug where activating Chocolatey temporarily changed the top sidebar icon into another plugin's icon (stopped overwriting `className` and child icon classes with another sibling's classes; now only strips selection modifier classes and overrides `background-color` / `color` / `box-shadow` without clobbering `background-image` icons).
+- Hardened **Top Bar Interface** detection and insertion: checks ancestor visibility, replaces hidden/stale or fallback buttons when MeshCentral renders/switches to Top Bar, supports `span`/`button`/`li` and `go(1)`–`go(5)` nav tabs across `#MainMenu`, `#TopMenu`, `#p1menu`, `#menuBar`, `#MainTop`, and `#masthead`, raises fallback `z-index` to `999`, and adds a short delayed retry.
+
 ## 1.3.6 — 2026-12-23
 
 - Fixed Left Bar active selection styling so the Chocolatey icon matches MeshCentral's native selected tabs (`#ffffff` background, matching icon color, and rounded left corners `6px 0 0 6px`).

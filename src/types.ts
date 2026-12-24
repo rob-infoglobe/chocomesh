@@ -27,8 +27,16 @@ export interface EndpointMachine {
   simulateFailure?: boolean;
 }
 
+export interface PopularPackageRecord {
+  id: string;
+  title: string;
+  count: number;
+  lastInstalledAt: string;
+}
+
 export interface DeployOptions {
   autoBootstrapChoco: boolean;
+  upgradeOutdated: boolean;
   confirmYes: boolean;
   ignoreChecksums: boolean;
   noProgress: boolean;

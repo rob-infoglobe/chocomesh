@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.3.6
+ * Version: 1.3.8
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -76,6 +76,76 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       JSON.stringify({ updatedAt: new Date().toISOString(), schedules }, null, 2),
       'utf8'
     );
+  }
+
+  function normalizePopularPackages(list) {
+    if (!Array.isArray(list)) return [];
+    const byId = new Map();
+    for (const item of list) {
+      if (!item || !item.id) continue;
+      const id = String(item.id).trim();
+      if (!id || id.toLowerCase() === 'all' || !PACKAGE_ID_REGEX.test(id)) continue;
+      const key = id.toLowerCase();
+      const count = Math.max(1, Number(item.count) || 1);
+      const lastInstalledAt = item.lastInstalledAt || new Date().toISOString();
+      const existing = byId.get(key);
+      if (!existing || count > existing.count) {
+        byId.set(key, {
+          id,
+          title: item.title ? String(item.title).slice(0, 80) : id,
+          count,
+          lastInstalledAt,
+        });
+      }
+    }
+    return Array.from(byId.values())
+      .sort((a, b) => (b.count - a.count) || String(b.lastInstalledAt).localeCompare(String(a.lastInstalledAt)))
+      .slice(0, 10);
+  }
+
+  function loadPopularPackages() {
+    const settings = loadSettings();
+    return normalizePopularPackages(settings.popularPackages);
+  }
+
+  function savePopularPackages(list) {
+    try {
+      const normalized = normalizePopularPackages(list);
+      const full = JSON.parse(fs.readFileSync(obj.configPath, 'utf8'));
+      full.settings = full.settings || {};
+      full.settings.popularPackages = normalized;
+      fs.writeFileSync(obj.configPath, JSON.stringify(full, null, 2), 'utf8');
+      return normalized;
+    } catch (err) {
+      logDebug('savePopularPackages failed: ' + err.message);
+      return normalizePopularPackages(list);
+    }
+  }
+
+  function recordInstalledPackages(pkgIds, action) {
+    if (action !== 'install' && action !== 'upgrade') return null;
+    if (!Array.isArray(pkgIds) || pkgIds.length === 0) return null;
+    const valid = sanitizePackageIds(pkgIds).filter((id) => id.toLowerCase() !== 'all');
+    if (valid.length === 0) return null;
+    const seen = new Set();
+    const now = new Date().toISOString();
+    const current = loadPopularPackages();
+    const byId = new Map(current.map((p) => [p.id.toLowerCase(), Object.assign({}, p)]));
+    for (const rawId of valid) {
+      const key = rawId.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const existing = byId.get(key);
+      if (existing) {
+        existing.count = (Number(existing.count) || 0) + 1;
+        existing.lastInstalledAt = now;
+      } else {
+        byId.set(key, { id: rawId, title: rawId, count: 1, lastInstalledAt: now });
+      }
+    }
+    const updated = savePopularPackages(Array.from(byId.values()));
+    broadcastEvent('popular_update', { popular: updated });
+    return updated;
   }
 
   function resolveUser(req, user) {
@@ -203,6 +273,22 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   }
 
   function buildChocoCommandPreview(action, packages, options) {
+    const opts = options || {};
+    const upgradeOutdated = opts.upgradeOutdated !== false && action !== 'upgrade_all';
+    const hasPkgs = Array.isArray(packages) && packages.length > 0;
+    const tailFlags = [];
+    if (opts.confirmYes !== false) tailFlags.push('-y');
+    if (opts.noProgress !== false) tailFlags.push('--no-progress');
+    if (opts.ignoreChecksums) tailFlags.push('--ignore-checksums');
+
+    if (!hasPkgs && upgradeOutdated) {
+      return {
+        verb: 'outdated',
+        args: ['outdated', '-r'],
+        display: 'choco outdated && choco upgrade all' + (tailFlags.length ? ' ' + tailFlags.join(' ') : ''),
+      };
+    }
+
     const args = [];
     if (action === 'upgrade_all') {
       args.push('upgrade', 'all');
@@ -210,14 +296,16 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       const verb = action === 'upgrade' ? 'upgrade' : (action === 'uninstall' ? 'uninstall' : 'install');
       args.push(verb, ...packages);
     }
-    if (options.confirmYes !== false) args.push('-y');
-    if (options.noProgress !== false) args.push('--no-progress');
-    if (options.ignoreChecksums) args.push('--ignore-checksums');
-    if (action === 'upgrade_all' && Array.isArray(options.excludedPackages) && options.excludedPackages.length > 0) {
-      const safeEx = sanitizePackageIds(options.excludedPackages);
+    args.push(...tailFlags);
+    if (action === 'upgrade_all' && Array.isArray(opts.excludedPackages) && opts.excludedPackages.length > 0) {
+      const safeEx = sanitizePackageIds(opts.excludedPackages);
       if (safeEx.length > 0) args.push('--except=' + safeEx.join(','));
     }
-    return { verb: args[0], args, display: 'choco ' + args.join(' ') };
+    let display = 'choco ' + args.join(' ');
+    if (upgradeOutdated) {
+      display += ' && choco outdated && choco upgrade all' + (tailFlags.length ? ' ' + tailFlags.join(' ') : '');
+    }
+    return { verb: args[0], args, display };
   }
 
   function psQuote(val) {
@@ -225,12 +313,18 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   }
 
   function buildWindowsChocoScript(action, packages, options) {
-    const cmdInfo = buildChocoCommandPreview(action, packages, options);
+    const opts = options || {};
+    const cmdInfo = buildChocoCommandPreview(action, packages, opts);
+    const hasPrimaryCmd = action === 'upgrade_all' || (Array.isArray(packages) && packages.length > 0);
+    const upgradeOutdated = opts.upgradeOutdated !== false && action !== 'upgrade_all';
+    const upgradeAllArgs = ['upgrade', 'all', '-y', '--no-progress'];
+    if (opts.ignoreChecksums) upgradeAllArgs.push('--ignore-checksums');
     const safeUrl =
-      typeof options.bootstrapUrl === 'string' && options.bootstrapUrl.indexOf('https://community.chocolatey.org/') === 0
-        ? options.bootstrapUrl
+      typeof opts.bootstrapUrl === 'string' && opts.bootstrapUrl.indexOf('https://community.chocolatey.org/') === 0
+        ? opts.bootstrapUrl
         : 'https://community.chocolatey.org/install.ps1';
     const psArgs = cmdInfo.args.map(psQuote).join(', ');
+    const psUpgradeArgs = upgradeAllArgs.map(psQuote).join(', ');
     const lines = [
       "$ErrorActionPreference = 'Continue'",
       "$ProgressPreference = 'SilentlyContinue'",
@@ -248,7 +342,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       'try {',
       '  $choco = Find-ChocoExe',
       '  if (-not $choco) {',
-      options.autoBootstrapChoco !== false
+      opts.autoBootstrapChoco !== false
         ? [
             "    Write-Output '[CHOCO] Chocolatey not detected. Bootstrapping via TLS 1.2...'",
             '    Set-ExecutionPolicy Bypass -Scope Process -Force',
@@ -262,14 +356,53 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       '  } else {',
       "    Write-Output ('[CHOCO] Detected Chocolatey at ' + $choco)",
       '  }',
-      '  $chocoArgs = @(' + psArgs + ')',
-      "  Write-Output ('[CHOCO] Executing as SYSTEM: ' + $choco + ' ' + ($chocoArgs -join ' '))",
-      '  & $choco @chocoArgs 2>&1 | ForEach-Object {',
-      '    if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Output ($_ | Out-String).Trim() }',
-      '    else { Write-Output "$_" }',
-      '  }',
-      '  $exitCode = $LASTEXITCODE',
-      '  if ($null -eq $exitCode) { $exitCode = 0 }',
+      '  $exitCode = 0',
+    ];
+
+    if (hasPrimaryCmd) {
+      lines.push(
+        '  $chocoArgs = @(' + psArgs + ')',
+        "  Write-Output ('[CHOCO] Executing as SYSTEM: ' + $choco + ' ' + ($chocoArgs -join ' '))",
+        '  & $choco @chocoArgs 2>&1 | ForEach-Object {',
+        '    if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Output ($_ | Out-String).Trim() }',
+        '    else { Write-Output "$_" }',
+        '  }',
+        '  $exitCode = $LASTEXITCODE',
+        '  if ($null -eq $exitCode) { $exitCode = 0 }'
+      );
+    }
+
+    if (upgradeOutdated) {
+      lines.push(
+        "  Write-Output '[CHOCO] Checking for outdated packages (choco outdated)...'",
+        '  $outdatedLines = @(& $choco outdated -r 2>&1 | ForEach-Object {',
+        '    if ($_ -is [System.Management.Automation.ErrorRecord]) { ($_ | Out-String).Trim() } else { "$_" }',
+        '  })',
+        '  $outdatedPkgs = @()',
+        '  foreach ($ol in $outdatedLines) {',
+        "    $parts = $ol -split '\\|'",
+        "    if ($parts.Length -ge 4 -and $parts[0] -and $parts[3] -ne 'true') {",
+        '      $outdatedPkgs += $ol',
+        "      Write-Output ('[CHOCO] Outdated: ' + $parts[0] + ' (' + $parts[1] + ' -> ' + $parts[2] + ')')",
+        '    }',
+        '  }',
+        '  if ($outdatedPkgs.Length -gt 0) {',
+        '    $upArgs = @(' + psUpgradeArgs + ')',
+        "    Write-Output ('[CHOCO] Upgrading ' + $outdatedPkgs.Length + ' outdated package(s): ' + $choco + ' ' + ($upArgs -join ' '))",
+        '    & $choco @upArgs 2>&1 | ForEach-Object {',
+        '      if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Output ($_ | Out-String).Trim() }',
+        '      else { Write-Output "$_" }',
+        '    }',
+        '    $upExit = $LASTEXITCODE',
+        '    if ($null -eq $upExit) { $upExit = 0 }',
+        '    if ($exitCode -eq 0 -and $upExit -ne 0) { $exitCode = $upExit }',
+        '  } else {',
+        "    Write-Output '[CHOCO] All installed packages are already up to date.'",
+        '  }'
+      );
+    }
+
+    lines.push(
       '  if ($exitCode -eq 1603) {',
       "    $pendingCbs = Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending'",
       "    $pendingWu = Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired'",
@@ -280,8 +413,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       '} catch {',
       "  Write-Output ('CHOCOMESH_ERROR=' + $_.Exception.Message)",
       "  Write-Output 'CHOCOMESH_EXIT_CODE=1'",
-      '}',
-    ];
+      '}'
+    );
     return lines.join('\n');
   }
 
@@ -335,9 +468,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
       throw new Error('At least one target nodeId is required.');
     }
-    if (action !== 'upgrade_all' && validPackages.length === 0) {
-      throw new Error('At least one valid Chocolatey package ID is required.');
-    }
 
     const settings = loadSettings();
     const jobId = 'job-' + crypto.randomBytes(4).toString('hex');
@@ -348,9 +478,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         confirmYes: true,
         ignoreChecksums: false,
         noProgress: true,
+        upgradeOutdated: true,
       },
       options || {}
     );
+    if (action !== 'upgrade_all' && validPackages.length === 0 && !mergedOptions.upgradeOutdated) {
+      throw new Error('At least one valid Chocolatey package ID is required (or enable outdated updates).');
+    }
     const pkgList = action === 'upgrade_all' ? ['all'] : validPackages;
     const cmdInfo = buildChocoCommandPreview(action, pkgList, mergedOptions);
 
@@ -520,6 +654,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
           'success',
           'Command completed with exit code ' + exitCode + (exitCode === 3010 ? ' (reboot required).' : '.')
         );
+        if (Array.isArray(job.packages) && job.packages.length > 0 && (job.action === 'install' || job.action === 'upgrade')) {
+          recordInstalledPackages(job.packages, job.action);
+        }
       } else {
         machine.status = 'failed';
         machine.progress = 100;
@@ -695,7 +832,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       runSchedulerTick();
       watchJobTimeouts();
     }, 30000);
-    logDebug('v1.3.6 initialized');
+    logDebug('v1.3.8 initialized');
   };
 
   function saveSmtpSettings(smtpInput) {
@@ -812,7 +949,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       });
     }
 
-    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.6' } }, (apiRes) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.8' } }, (apiRes) => {
       if (apiRes.statusCode !== 200) {
         apiRes.resume();
         return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
@@ -910,6 +1047,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (view === 'jobs') {
       return res.json({ jobs: Array.from(obj.jobs.values()).reverse() });
     }
+    if (view === 'popular') {
+      return res.json({ popular: loadPopularPackages() });
+    }
     if (view === 'schedules') {
       return res.json({ schedules: loadSchedules() });
     }
@@ -924,7 +1064,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
-      version: "1.3.6",
+      version: "1.3.8",
       preselectedNodeId: rawNodeId,
       preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,
@@ -1082,12 +1222,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     var prev = document.querySelectorAll('[data-choco-was-selected="1"]');
     for (var i = 0; i < prev.length; i++) {
       var el = prev[i];
-      if (el.hasAttribute('data-choco-orig-class')) {
-        el.className = el.getAttribute('data-choco-orig-class');
-        el.removeAttribute('data-choco-orig-class');
-      }
       if (el.hasAttribute('data-choco-orig-bg-imp')) {
-        el.style.removeProperty('background');
         el.style.removeProperty('background-color');
         el.style.removeProperty('color');
         el.style.removeProperty('box-shadow');
@@ -1099,6 +1234,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         else el.removeAttribute('style');
         el.removeAttribute('data-choco-orig-style');
       }
+      if (el.hasAttribute('data-choco-orig-class')) {
+        el.className = el.getAttribute('data-choco-orig-class');
+        el.removeAttribute('data-choco-orig-class');
+      }
       if (restorePrevious !== false && el.classList && el.getAttribute('data-choco-had-mselect') === '1') {
         el.classList.add('mselect');
       }
@@ -1108,10 +1247,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     var prevIcons = document.querySelectorAll('[data-choco-icon-saved="1"]');
     for (var j = 0; j < prevIcons.length; j++) {
       var ic = prevIcons[j];
-      if (ic.hasAttribute('data-choco-orig-icon-class')) {
-        ic.setAttribute('class', ic.getAttribute('data-choco-orig-icon-class'));
-        ic.removeAttribute('data-choco-orig-icon-class');
-      }
       if (ic.hasAttribute('data-choco-orig-icon-style')) {
         var icStyle = ic.getAttribute('data-choco-orig-icon-style');
         if (icStyle) ic.setAttribute('style', icStyle);
@@ -1351,9 +1486,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
           var unselCs = unselectedRef && window.getComputedStyle ? window.getComputedStyle(unselectedRef) : null;
           var unselColor = (unselCs && unselCs.color) ? unselCs.color : '#ffffff';
-          var unselIcon = unselectedRef ? unselectedRef.querySelector('svg, i, span, img') : null;
-          var unselIconClass = unselIcon ? (unselIcon.getAttribute('class') || '') : '';
-          var unselIconStyle = unselIcon ? (unselIcon.getAttribute('style') || '') : '';
 
           for (var i = 0; i < selectedEls.length; i++) {
             var el = selectedEls[i];
@@ -1365,39 +1497,32 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
               el.setAttribute('data-choco-had-mselect', '1');
             }
 
-            if (unselectedRef && typeof unselectedRef.className === 'string' && el.tagName === unselectedRef.tagName) {
-              el.className = unselectedRef.className;
-            } else if (el.classList) {
+            // ONLY remove explicit selection modifier classes — never replace the whole
+            // className with a sibling's classes (which would swap icon/plugin classes).
+            if (el.classList) {
               var classes = String(el.className || '').split(/\s+/);
               for (var ci = 0; ci < classes.length; ci++) {
                 if (classSelRe.test(classes[ci])) el.classList.remove(classes[ci]);
               }
             }
 
-            // If still painted opaque/white after class swap (e.g. inline style or ID rule), override cleanly
+            // If still painted opaque/white after stripping selection classes, override only
+            // background-color/color/box-shadow (never shorthand background, preserving CSS sprite icons).
             var afterCs = window.getComputedStyle ? window.getComputedStyle(el) : null;
             var afterBg = afterCs ? parseRgba(afterCs.backgroundColor) : { r: 0, g: 0, b: 0, a: 0 };
             if (afterBg.a > 0.2 && luminance(afterBg) > 150) {
               el.setAttribute('data-choco-orig-bg-imp', '1');
-              el.style.setProperty('background', 'transparent', 'important');
               el.style.setProperty('background-color', 'transparent', 'important');
               el.style.setProperty('color', unselColor, 'important');
               el.style.setProperty('box-shadow', 'none', 'important');
             }
 
-            // Match icon color/class/filter to an unselected sibling when present
-            var elIcon = el.querySelector('svg, i, span, img');
-            if (elIcon && elIcon.getAttribute('data-choco-icon-saved') !== '1') {
-              elIcon.setAttribute('data-choco-icon-saved', '1');
-              elIcon.setAttribute('data-choco-orig-icon-class', elIcon.getAttribute('class') || '');
-              elIcon.setAttribute('data-choco-orig-icon-style', elIcon.getAttribute('style') || '');
-              if (unselIcon && unselIcon.tagName === elIcon.tagName) {
-                if (unselIconClass) elIcon.setAttribute('class', unselIconClass);
-                if (unselIconStyle) elIcon.setAttribute('style', unselIconStyle);
-              }
-              if (elIcon.tagName === 'svg' || elIcon.tagName === 'SVG') {
-                elIcon.style.color = unselColor;
-              }
+            // Adjust only inline SVG color when needed — never touch icon classes or <img> sources.
+            var elSvg = el.querySelector('svg');
+            if (elSvg && elSvg.getAttribute('data-choco-icon-saved') !== '1') {
+              elSvg.setAttribute('data-choco-icon-saved', '1');
+              elSvg.setAttribute('data-choco-orig-icon-style', elSvg.getAttribute('style') || '');
+              elSvg.style.color = unselColor;
             }
           }
         }
@@ -1419,14 +1544,23 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   };
 
   obj.onWebUIStartupEnd = function () {
-    if (document.getElementById('chocoTopNavItem')) return;
-
     function isVisible(el) {
       if (!el || !el.getBoundingClientRect) return false;
-      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-      if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
       var rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
+      if (!(rect.width > 0 && rect.height > 0)) return false;
+      var cur = el;
+      while (cur && cur.nodeType === 1) {
+        var style = window.getComputedStyle ? window.getComputedStyle(cur) : null;
+        if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    }
+
+    var existingNav = document.getElementById('chocoTopNavItem');
+    if (existingNav) {
+      if (isVisible(existingNav) && existingNav.getAttribute('data-choco-fallback') !== '1') return;
+      if (existingNav.parentElement) existingNav.parentElement.removeChild(existingNav);
     }
 
     function firstVisible(selectors) {
@@ -1559,13 +1693,30 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       '#MainMenuMyUsers',
       '#MainMenuMyFiles',
       '#MainMenuMyDevices',
-      '#MainMenu a[onclick*="go(4)"]',
-      '#MainMenu div[onclick*="go(4)"]',
-      '#MainMenu td[onclick*="go(4)"]',
-      '#TopMenu a[onclick*="go(4)"]',
+      '#MainMenu a[onclick*="go("]',
+      '#MainMenu div[onclick*="go("]',
+      '#MainMenu td[onclick*="go("]',
+      '#MainMenu span[onclick*="go("]',
+      '#MainMenu button[onclick*="go("]',
+      '#TopMenu a[onclick*="go("]',
+      '#TopMenu div[onclick*="go("]',
+      '#TopMenu td[onclick*="go("]',
+      '#p1menu a[onclick*="go("]',
+      '#p1menu div[onclick*="go("]',
+      '#menuBar a[onclick*="go("]',
+      '#MainTop a[onclick*="go("]',
+      '#masthead a[onclick*="go("]',
+      '#masthead div[onclick*="go("]',
+      '#masthead td[onclick*="go("]',
+      '#masthead span[onclick*="go("]',
       'a[onclick*="go(4)"]',
       'div[onclick*="go(4)"]',
-      'td[onclick*="go(4)"]'
+      'td[onclick*="go(4)"]',
+      'span[onclick*="go(4)"]',
+      'a[onclick*="go(1)"]',
+      'div[onclick*="go(1)"]',
+      'td[onclick*="go(1)"]',
+      'span[onclick*="go(1)"]'
     ]);
 
     if (topAnchor && topAnchor.parentElement) {
@@ -1575,7 +1726,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       var baseColor = (tStyle && tStyle.color && tStyle.color !== 'rgb(0, 0, 0)') ? tStyle.color : '#ffffff';
       var tFont = tStyle && tStyle.fontFamily ? tStyle.fontFamily : 'system-ui, -apple-system, sans-serif';
       var tFontSize = tStyle && tStyle.fontSize ? tStyle.fontSize : '13px';
-      var tHeight = tRect.height >= 28 && tRect.height <= 64 ? Math.round(tRect.height) : 36;
+      var tHeight = tRect.height >= 26 && tRect.height <= 64 ? Math.round(tRect.height) : 36;
 
       var tBtn = document.createElement('button');
       tBtn.id = 'chocoTopNavItem';
@@ -1584,9 +1735,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       tBtn.setAttribute('data-choco-mode', 'top');
       tBtn.setAttribute('data-choco-orig-bg', 'transparent');
       tBtn.setAttribute('data-choco-orig-color', baseColor);
+      tBtn.setAttribute('data-choco-orig-radius', '4px 4px 0 0');
       tBtn.style.display = 'inline-flex';
       tBtn.style.alignItems = 'center';
       tBtn.style.gap = '6px';
+      tBtn.style.flexShrink = '0';
+      tBtn.style.position = 'relative';
+      tBtn.style.zIndex = '10';
       tBtn.style.height = tHeight + 'px';
       tBtn.style.padding = '0 14px';
       tBtn.style.margin = '0 2px';
@@ -1629,6 +1784,12 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         td.style.verticalAlign = 'middle';
         td.appendChild(tBtn);
         toInsert = td;
+      } else if (topAnchor.tagName === 'LI') {
+        var li = document.createElement('li');
+        li.style.display = 'inline-flex';
+        li.style.alignItems = 'center';
+        li.appendChild(tBtn);
+        toInsert = li;
       }
 
       if (topAnchor.nextSibling) {
@@ -1637,7 +1798,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         tHost.appendChild(toInsert);
       }
 
-      var topScope = (tHost.closest && tHost.closest('#MainMenu, #TopMenu, #masthead, table')) || tHost;
+      var topScope = (tHost.closest && tHost.closest('#MainMenu, #TopMenu, #p1menu, #menuBar, #MainTop, #masthead, table')) || tHost;
       bindSiblingClose(topScope);
       return;
     }
@@ -1647,13 +1808,15 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     fallbackBtn.id = 'chocoTopNavItem';
     fallbackBtn.type = 'button';
     fallbackBtn.setAttribute('data-choco-mode', 'top');
+    fallbackBtn.setAttribute('data-choco-fallback', '1');
     fallbackBtn.setAttribute('data-choco-orig-bg', '#1d4ed8');
     fallbackBtn.setAttribute('data-choco-orig-color', '#ffffff');
+    fallbackBtn.setAttribute('data-choco-orig-radius', '6px');
     fallbackBtn.textContent = 'Chocolatey';
     fallbackBtn.style.position = 'fixed';
     fallbackBtn.style.top = '10px';
     fallbackBtn.style.right = '220px';
-    fallbackBtn.style.zIndex = '35';
+    fallbackBtn.style.zIndex = '999';
     fallbackBtn.style.background = '#1d4ed8';
     fallbackBtn.style.color = '#ffffff';
     fallbackBtn.style.border = '0';
@@ -1666,6 +1829,14 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       pluginHandler['choco'].chocoOpenTab();
     };
     document.body.appendChild(fallbackBtn);
+
+    // Retry briefly in case MeshCentral renders or switches the Top Bar after startup
+    if (!window.__chocoTopRetryDone && typeof setTimeout === 'function') {
+      window.__chocoTopRetryDone = true;
+      setTimeout(function () {
+        pluginHandler['choco'].onWebUIStartupEnd();
+      }, 600);
+    }
   };
 
   obj.onDeviceRefreshEnd = function () {

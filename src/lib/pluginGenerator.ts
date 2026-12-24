@@ -203,6 +203,76 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     );
   }
 
+  function normalizePopularPackages(list) {
+    if (!Array.isArray(list)) return [];
+    const byId = new Map();
+    for (const item of list) {
+      if (!item || !item.id) continue;
+      const id = String(item.id).trim();
+      if (!id || id.toLowerCase() === 'all' || !PACKAGE_ID_REGEX.test(id)) continue;
+      const key = id.toLowerCase();
+      const count = Math.max(1, Number(item.count) || 1);
+      const lastInstalledAt = item.lastInstalledAt || new Date().toISOString();
+      const existing = byId.get(key);
+      if (!existing || count > existing.count) {
+        byId.set(key, {
+          id,
+          title: item.title ? String(item.title).slice(0, 80) : id,
+          count,
+          lastInstalledAt,
+        });
+      }
+    }
+    return Array.from(byId.values())
+      .sort((a, b) => (b.count - a.count) || String(b.lastInstalledAt).localeCompare(String(a.lastInstalledAt)))
+      .slice(0, 10);
+  }
+
+  function loadPopularPackages() {
+    const settings = loadSettings();
+    return normalizePopularPackages(settings.popularPackages);
+  }
+
+  function savePopularPackages(list) {
+    try {
+      const normalized = normalizePopularPackages(list);
+      const full = JSON.parse(fs.readFileSync(obj.configPath, 'utf8'));
+      full.settings = full.settings || {};
+      full.settings.popularPackages = normalized;
+      fs.writeFileSync(obj.configPath, JSON.stringify(full, null, 2), 'utf8');
+      return normalized;
+    } catch (err) {
+      logDebug('savePopularPackages failed: ' + err.message);
+      return normalizePopularPackages(list);
+    }
+  }
+
+  function recordInstalledPackages(pkgIds, action) {
+    if (action !== 'install' && action !== 'upgrade') return null;
+    if (!Array.isArray(pkgIds) || pkgIds.length === 0) return null;
+    const valid = sanitizePackageIds(pkgIds).filter((id) => id.toLowerCase() !== 'all');
+    if (valid.length === 0) return null;
+    const seen = new Set();
+    const now = new Date().toISOString();
+    const current = loadPopularPackages();
+    const byId = new Map(current.map((p) => [p.id.toLowerCase(), Object.assign({}, p)]));
+    for (const rawId of valid) {
+      const key = rawId.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const existing = byId.get(key);
+      if (existing) {
+        existing.count = (Number(existing.count) || 0) + 1;
+        existing.lastInstalledAt = now;
+      } else {
+        byId.set(key, { id: rawId, title: rawId, count: 1, lastInstalledAt: now });
+      }
+    }
+    const updated = savePopularPackages(Array.from(byId.values()));
+    broadcastEvent('popular_update', { popular: updated });
+    return updated;
+  }
+
   function resolveUser(req, user) {
     if (user) return user;
     if (req && req.session && req.session.userid && obj.meshServer && obj.meshServer.webserver && obj.meshServer.webserver.users) {
@@ -328,6 +398,22 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   }
 
   function buildChocoCommandPreview(action, packages, options) {
+    const opts = options || {};
+    const upgradeOutdated = opts.upgradeOutdated !== false && action !== 'upgrade_all';
+    const hasPkgs = Array.isArray(packages) && packages.length > 0;
+    const tailFlags = [];
+    if (opts.confirmYes !== false) tailFlags.push('-y');
+    if (opts.noProgress !== false) tailFlags.push('--no-progress');
+    if (opts.ignoreChecksums) tailFlags.push('--ignore-checksums');
+
+    if (!hasPkgs && upgradeOutdated) {
+      return {
+        verb: 'outdated',
+        args: ['outdated', '-r'],
+        display: 'choco outdated && choco upgrade all' + (tailFlags.length ? ' ' + tailFlags.join(' ') : ''),
+      };
+    }
+
     const args = [];
     if (action === 'upgrade_all') {
       args.push('upgrade', 'all');
@@ -335,14 +421,16 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       const verb = action === 'upgrade' ? 'upgrade' : (action === 'uninstall' ? 'uninstall' : 'install');
       args.push(verb, ...packages);
     }
-    if (options.confirmYes !== false) args.push('-y');
-    if (options.noProgress !== false) args.push('--no-progress');
-    if (options.ignoreChecksums) args.push('--ignore-checksums');
-    if (action === 'upgrade_all' && Array.isArray(options.excludedPackages) && options.excludedPackages.length > 0) {
-      const safeEx = sanitizePackageIds(options.excludedPackages);
+    args.push(...tailFlags);
+    if (action === 'upgrade_all' && Array.isArray(opts.excludedPackages) && opts.excludedPackages.length > 0) {
+      const safeEx = sanitizePackageIds(opts.excludedPackages);
       if (safeEx.length > 0) args.push('--except=' + safeEx.join(','));
     }
-    return { verb: args[0], args, display: 'choco ' + args.join(' ') };
+    let display = 'choco ' + args.join(' ');
+    if (upgradeOutdated) {
+      display += ' && choco outdated && choco upgrade all' + (tailFlags.length ? ' ' + tailFlags.join(' ') : '');
+    }
+    return { verb: args[0], args, display };
   }
 
   function psQuote(val) {
@@ -350,12 +438,18 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   }
 
   function buildWindowsChocoScript(action, packages, options) {
-    const cmdInfo = buildChocoCommandPreview(action, packages, options);
+    const opts = options || {};
+    const cmdInfo = buildChocoCommandPreview(action, packages, opts);
+    const hasPrimaryCmd = action === 'upgrade_all' || (Array.isArray(packages) && packages.length > 0);
+    const upgradeOutdated = opts.upgradeOutdated !== false && action !== 'upgrade_all';
+    const upgradeAllArgs = ['upgrade', 'all', '-y', '--no-progress'];
+    if (opts.ignoreChecksums) upgradeAllArgs.push('--ignore-checksums');
     const safeUrl =
-      typeof options.bootstrapUrl === 'string' && options.bootstrapUrl.indexOf('https://community.chocolatey.org/') === 0
-        ? options.bootstrapUrl
+      typeof opts.bootstrapUrl === 'string' && opts.bootstrapUrl.indexOf('https://community.chocolatey.org/') === 0
+        ? opts.bootstrapUrl
         : 'https://community.chocolatey.org/install.ps1';
     const psArgs = cmdInfo.args.map(psQuote).join(', ');
+    const psUpgradeArgs = upgradeAllArgs.map(psQuote).join(', ');
     const lines = [
       "\$ErrorActionPreference = 'Continue'",
       "\$ProgressPreference = 'SilentlyContinue'",
@@ -373,7 +467,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       'try {',
       '  \$choco = Find-ChocoExe',
       '  if (-not \$choco) {',
-      options.autoBootstrapChoco !== false
+      opts.autoBootstrapChoco !== false
         ? [
             "    Write-Output '[CHOCO] Chocolatey not detected. Bootstrapping via TLS 1.2...'",
             '    Set-ExecutionPolicy Bypass -Scope Process -Force',
@@ -387,14 +481,53 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       '  } else {',
       "    Write-Output ('[CHOCO] Detected Chocolatey at ' + \$choco)",
       '  }',
-      '  \$chocoArgs = @(' + psArgs + ')',
-      "  Write-Output ('[CHOCO] Executing as SYSTEM: ' + \$choco + ' ' + (\$chocoArgs -join ' '))",
-      '  & \$choco @chocoArgs 2>&1 | ForEach-Object {',
-      '    if (\$_ -is [System.Management.Automation.ErrorRecord]) { Write-Output (\$_ | Out-String).Trim() }',
-      '    else { Write-Output "\$_" }',
-      '  }',
-      '  \$exitCode = \$LASTEXITCODE',
-      '  if (\$null -eq \$exitCode) { \$exitCode = 0 }',
+      '  \$exitCode = 0',
+    ];
+
+    if (hasPrimaryCmd) {
+      lines.push(
+        '  \$chocoArgs = @(' + psArgs + ')',
+        "  Write-Output ('[CHOCO] Executing as SYSTEM: ' + \$choco + ' ' + (\$chocoArgs -join ' '))",
+        '  & \$choco @chocoArgs 2>&1 | ForEach-Object {',
+        '    if (\$_ -is [System.Management.Automation.ErrorRecord]) { Write-Output (\$_ | Out-String).Trim() }',
+        '    else { Write-Output "\$_" }',
+        '  }',
+        '  \$exitCode = \$LASTEXITCODE',
+        '  if (\$null -eq \$exitCode) { \$exitCode = 0 }'
+      );
+    }
+
+    if (upgradeOutdated) {
+      lines.push(
+        "  Write-Output '[CHOCO] Checking for outdated packages (choco outdated)...'",
+        '  \$outdatedLines = @(& \$choco outdated -r 2>&1 | ForEach-Object {',
+        '    if (\$_ -is [System.Management.Automation.ErrorRecord]) { (\$_ | Out-String).Trim() } else { "\$_" }',
+        '  })',
+        '  \$outdatedPkgs = @()',
+        '  foreach (\$ol in \$outdatedLines) {',
+        "    \$parts = \$ol -split '\\\\|'",
+        "    if (\$parts.Length -ge 4 -and \$parts[0] -and \$parts[3] -ne 'true') {",
+        '      \$outdatedPkgs += \$ol',
+        "      Write-Output ('[CHOCO] Outdated: ' + \$parts[0] + ' (' + \$parts[1] + ' -> ' + \$parts[2] + ')')",
+        '    }',
+        '  }',
+        '  if (\$outdatedPkgs.Length -gt 0) {',
+        '    \$upArgs = @(' + psUpgradeArgs + ')',
+        "    Write-Output ('[CHOCO] Upgrading ' + \$outdatedPkgs.Length + ' outdated package(s): ' + \$choco + ' ' + (\$upArgs -join ' '))",
+        '    & \$choco @upArgs 2>&1 | ForEach-Object {',
+        '      if (\$_ -is [System.Management.Automation.ErrorRecord]) { Write-Output (\$_ | Out-String).Trim() }',
+        '      else { Write-Output "\$_" }',
+        '    }',
+        '    \$upExit = \$LASTEXITCODE',
+        '    if (\$null -eq \$upExit) { \$upExit = 0 }',
+        '    if (\$exitCode -eq 0 -and \$upExit -ne 0) { \$exitCode = \$upExit }',
+        '  } else {',
+        "    Write-Output '[CHOCO] All installed packages are already up to date.'",
+        '  }'
+      );
+    }
+
+    lines.push(
       '  if (\$exitCode -eq 1603) {',
       "    \$pendingCbs = Test-Path 'HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Component Based Servicing\\\\RebootPending'",
       "    \$pendingWu = Test-Path 'HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\WindowsUpdate\\\\Auto Update\\\\RebootRequired'",
@@ -405,8 +538,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       '} catch {',
       "  Write-Output ('CHOCOMESH_ERROR=' + \$_.Exception.Message)",
       "  Write-Output 'CHOCOMESH_EXIT_CODE=1'",
-      '}',
-    ];
+      '}'
+    );
     return lines.join('\\n');
   }
 
@@ -460,9 +593,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
       throw new Error('At least one target nodeId is required.');
     }
-    if (action !== 'upgrade_all' && validPackages.length === 0) {
-      throw new Error('At least one valid Chocolatey package ID is required.');
-    }
 
     const settings = loadSettings();
     const jobId = 'job-' + crypto.randomBytes(4).toString('hex');
@@ -473,9 +603,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         confirmYes: true,
         ignoreChecksums: false,
         noProgress: true,
+        upgradeOutdated: true,
       },
       options || {}
     );
+    if (action !== 'upgrade_all' && validPackages.length === 0 && !mergedOptions.upgradeOutdated) {
+      throw new Error('At least one valid Chocolatey package ID is required (or enable outdated updates).');
+    }
     const pkgList = action === 'upgrade_all' ? ['all'] : validPackages;
     const cmdInfo = buildChocoCommandPreview(action, pkgList, mergedOptions);
 
@@ -645,6 +779,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
           'success',
           'Command completed with exit code ' + exitCode + (exitCode === 3010 ? ' (reboot required).' : '.')
         );
+        if (Array.isArray(job.packages) && job.packages.length > 0 && (job.action === 'install' || job.action === 'upgrade')) {
+          recordInstalledPackages(job.packages, job.action);
+        }
       } else {
         machine.status = 'failed';
         machine.progress = 100;
@@ -1035,6 +1172,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (view === 'jobs') {
       return res.json({ jobs: Array.from(obj.jobs.values()).reverse() });
     }
+    if (view === 'popular') {
+      return res.json({ popular: loadPopularPackages() });
+    }
     if (view === 'schedules') {
       return res.json({ schedules: loadSchedules() });
     }
@@ -1207,12 +1347,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     var prev = document.querySelectorAll('[data-choco-was-selected="1"]');
     for (var i = 0; i < prev.length; i++) {
       var el = prev[i];
-      if (el.hasAttribute('data-choco-orig-class')) {
-        el.className = el.getAttribute('data-choco-orig-class');
-        el.removeAttribute('data-choco-orig-class');
-      }
       if (el.hasAttribute('data-choco-orig-bg-imp')) {
-        el.style.removeProperty('background');
         el.style.removeProperty('background-color');
         el.style.removeProperty('color');
         el.style.removeProperty('box-shadow');
@@ -1224,6 +1359,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         else el.removeAttribute('style');
         el.removeAttribute('data-choco-orig-style');
       }
+      if (el.hasAttribute('data-choco-orig-class')) {
+        el.className = el.getAttribute('data-choco-orig-class');
+        el.removeAttribute('data-choco-orig-class');
+      }
       if (restorePrevious !== false && el.classList && el.getAttribute('data-choco-had-mselect') === '1') {
         el.classList.add('mselect');
       }
@@ -1233,10 +1372,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     var prevIcons = document.querySelectorAll('[data-choco-icon-saved="1"]');
     for (var j = 0; j < prevIcons.length; j++) {
       var ic = prevIcons[j];
-      if (ic.hasAttribute('data-choco-orig-icon-class')) {
-        ic.setAttribute('class', ic.getAttribute('data-choco-orig-icon-class'));
-        ic.removeAttribute('data-choco-orig-icon-class');
-      }
       if (ic.hasAttribute('data-choco-orig-icon-style')) {
         var icStyle = ic.getAttribute('data-choco-orig-icon-style');
         if (icStyle) ic.setAttribute('style', icStyle);
@@ -1476,9 +1611,6 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
           var unselCs = unselectedRef && window.getComputedStyle ? window.getComputedStyle(unselectedRef) : null;
           var unselColor = (unselCs && unselCs.color) ? unselCs.color : '#ffffff';
-          var unselIcon = unselectedRef ? unselectedRef.querySelector('svg, i, span, img') : null;
-          var unselIconClass = unselIcon ? (unselIcon.getAttribute('class') || '') : '';
-          var unselIconStyle = unselIcon ? (unselIcon.getAttribute('style') || '') : '';
 
           for (var i = 0; i < selectedEls.length; i++) {
             var el = selectedEls[i];
@@ -1490,39 +1622,32 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
               el.setAttribute('data-choco-had-mselect', '1');
             }
 
-            if (unselectedRef && typeof unselectedRef.className === 'string' && el.tagName === unselectedRef.tagName) {
-              el.className = unselectedRef.className;
-            } else if (el.classList) {
+            // ONLY remove explicit selection modifier classes — never replace the whole
+            // className with a sibling's classes (which would swap icon/plugin classes).
+            if (el.classList) {
               var classes = String(el.className || '').split(/\\s+/);
               for (var ci = 0; ci < classes.length; ci++) {
                 if (classSelRe.test(classes[ci])) el.classList.remove(classes[ci]);
               }
             }
 
-            // If still painted opaque/white after class swap (e.g. inline style or ID rule), override cleanly
+            // If still painted opaque/white after stripping selection classes, override only
+            // background-color/color/box-shadow (never shorthand background, preserving CSS sprite icons).
             var afterCs = window.getComputedStyle ? window.getComputedStyle(el) : null;
             var afterBg = afterCs ? parseRgba(afterCs.backgroundColor) : { r: 0, g: 0, b: 0, a: 0 };
             if (afterBg.a > 0.2 && luminance(afterBg) > 150) {
               el.setAttribute('data-choco-orig-bg-imp', '1');
-              el.style.setProperty('background', 'transparent', 'important');
               el.style.setProperty('background-color', 'transparent', 'important');
               el.style.setProperty('color', unselColor, 'important');
               el.style.setProperty('box-shadow', 'none', 'important');
             }
 
-            // Match icon color/class/filter to an unselected sibling when present
-            var elIcon = el.querySelector('svg, i, span, img');
-            if (elIcon && elIcon.getAttribute('data-choco-icon-saved') !== '1') {
-              elIcon.setAttribute('data-choco-icon-saved', '1');
-              elIcon.setAttribute('data-choco-orig-icon-class', elIcon.getAttribute('class') || '');
-              elIcon.setAttribute('data-choco-orig-icon-style', elIcon.getAttribute('style') || '');
-              if (unselIcon && unselIcon.tagName === elIcon.tagName) {
-                if (unselIconClass) elIcon.setAttribute('class', unselIconClass);
-                if (unselIconStyle) elIcon.setAttribute('style', unselIconStyle);
-              }
-              if (elIcon.tagName === 'svg' || elIcon.tagName === 'SVG') {
-                elIcon.style.color = unselColor;
-              }
+            // Adjust only inline SVG color when needed — never touch icon classes or <img> sources.
+            var elSvg = el.querySelector('svg');
+            if (elSvg && elSvg.getAttribute('data-choco-icon-saved') !== '1') {
+              elSvg.setAttribute('data-choco-icon-saved', '1');
+              elSvg.setAttribute('data-choco-orig-icon-style', elSvg.getAttribute('style') || '');
+              elSvg.style.color = unselColor;
             }
           }
         }
@@ -1544,14 +1669,23 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   };
 
   obj.onWebUIStartupEnd = function () {
-    if (document.getElementById('chocoTopNavItem')) return;
-
     function isVisible(el) {
       if (!el || !el.getBoundingClientRect) return false;
-      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-      if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
       var rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
+      if (!(rect.width > 0 && rect.height > 0)) return false;
+      var cur = el;
+      while (cur && cur.nodeType === 1) {
+        var style = window.getComputedStyle ? window.getComputedStyle(cur) : null;
+        if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    }
+
+    var existingNav = document.getElementById('chocoTopNavItem');
+    if (existingNav) {
+      if (isVisible(existingNav) && existingNav.getAttribute('data-choco-fallback') !== '1') return;
+      if (existingNav.parentElement) existingNav.parentElement.removeChild(existingNav);
     }
 
     function firstVisible(selectors) {
@@ -1684,13 +1818,30 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       '#MainMenuMyUsers',
       '#MainMenuMyFiles',
       '#MainMenuMyDevices',
-      '#MainMenu a[onclick*="go(4)"]',
-      '#MainMenu div[onclick*="go(4)"]',
-      '#MainMenu td[onclick*="go(4)"]',
-      '#TopMenu a[onclick*="go(4)"]',
+      '#MainMenu a[onclick*="go("]',
+      '#MainMenu div[onclick*="go("]',
+      '#MainMenu td[onclick*="go("]',
+      '#MainMenu span[onclick*="go("]',
+      '#MainMenu button[onclick*="go("]',
+      '#TopMenu a[onclick*="go("]',
+      '#TopMenu div[onclick*="go("]',
+      '#TopMenu td[onclick*="go("]',
+      '#p1menu a[onclick*="go("]',
+      '#p1menu div[onclick*="go("]',
+      '#menuBar a[onclick*="go("]',
+      '#MainTop a[onclick*="go("]',
+      '#masthead a[onclick*="go("]',
+      '#masthead div[onclick*="go("]',
+      '#masthead td[onclick*="go("]',
+      '#masthead span[onclick*="go("]',
       'a[onclick*="go(4)"]',
       'div[onclick*="go(4)"]',
-      'td[onclick*="go(4)"]'
+      'td[onclick*="go(4)"]',
+      'span[onclick*="go(4)"]',
+      'a[onclick*="go(1)"]',
+      'div[onclick*="go(1)"]',
+      'td[onclick*="go(1)"]',
+      'span[onclick*="go(1)"]'
     ]);
 
     if (topAnchor && topAnchor.parentElement) {
@@ -1700,7 +1851,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       var baseColor = (tStyle && tStyle.color && tStyle.color !== 'rgb(0, 0, 0)') ? tStyle.color : '#ffffff';
       var tFont = tStyle && tStyle.fontFamily ? tStyle.fontFamily : 'system-ui, -apple-system, sans-serif';
       var tFontSize = tStyle && tStyle.fontSize ? tStyle.fontSize : '13px';
-      var tHeight = tRect.height >= 28 && tRect.height <= 64 ? Math.round(tRect.height) : 36;
+      var tHeight = tRect.height >= 26 && tRect.height <= 64 ? Math.round(tRect.height) : 36;
 
       var tBtn = document.createElement('button');
       tBtn.id = 'chocoTopNavItem';
@@ -1709,9 +1860,13 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       tBtn.setAttribute('data-choco-mode', 'top');
       tBtn.setAttribute('data-choco-orig-bg', 'transparent');
       tBtn.setAttribute('data-choco-orig-color', baseColor);
+      tBtn.setAttribute('data-choco-orig-radius', '4px 4px 0 0');
       tBtn.style.display = 'inline-flex';
       tBtn.style.alignItems = 'center';
       tBtn.style.gap = '6px';
+      tBtn.style.flexShrink = '0';
+      tBtn.style.position = 'relative';
+      tBtn.style.zIndex = '10';
       tBtn.style.height = tHeight + 'px';
       tBtn.style.padding = '0 14px';
       tBtn.style.margin = '0 2px';
@@ -1754,6 +1909,12 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         td.style.verticalAlign = 'middle';
         td.appendChild(tBtn);
         toInsert = td;
+      } else if (topAnchor.tagName === 'LI') {
+        var li = document.createElement('li');
+        li.style.display = 'inline-flex';
+        li.style.alignItems = 'center';
+        li.appendChild(tBtn);
+        toInsert = li;
       }
 
       if (topAnchor.nextSibling) {
@@ -1762,7 +1923,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         tHost.appendChild(toInsert);
       }
 
-      var topScope = (tHost.closest && tHost.closest('#MainMenu, #TopMenu, #masthead, table')) || tHost;
+      var topScope = (tHost.closest && tHost.closest('#MainMenu, #TopMenu, #p1menu, #menuBar, #MainTop, #masthead, table')) || tHost;
       bindSiblingClose(topScope);
       return;
     }
@@ -1772,13 +1933,15 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     fallbackBtn.id = 'chocoTopNavItem';
     fallbackBtn.type = 'button';
     fallbackBtn.setAttribute('data-choco-mode', 'top');
+    fallbackBtn.setAttribute('data-choco-fallback', '1');
     fallbackBtn.setAttribute('data-choco-orig-bg', '#1d4ed8');
     fallbackBtn.setAttribute('data-choco-orig-color', '#ffffff');
+    fallbackBtn.setAttribute('data-choco-orig-radius', '6px');
     fallbackBtn.textContent = 'Chocolatey';
     fallbackBtn.style.position = 'fixed';
     fallbackBtn.style.top = '10px';
     fallbackBtn.style.right = '220px';
-    fallbackBtn.style.zIndex = '35';
+    fallbackBtn.style.zIndex = '999';
     fallbackBtn.style.background = '#1d4ed8';
     fallbackBtn.style.color = '#ffffff';
     fallbackBtn.style.border = '0';
@@ -1791,6 +1954,14 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       pluginHandler['${shortName}'].chocoOpenTab();
     };
     document.body.appendChild(fallbackBtn);
+
+    // Retry briefly in case MeshCentral renders or switches the Top Bar after startup
+    if (!window.__chocoTopRetryDone && typeof setTimeout === 'function') {
+      window.__chocoTopRetryDone = true;
+      setTimeout(function () {
+        pluginHandler['${shortName}'].onWebUIStartupEnd();
+      }, 600);
+    }
   };
 
   obj.onDeviceRefreshEnd = function () {
@@ -2143,6 +2314,17 @@ module.exports = { consoleaction: consoleaction };
     .status-off { color: #64748b; font-size: 12px; }
     .opts { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; font-size: 13px; color: #cbd5e1; }
     .term { background: #090d14; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; padding: 14px; max-height: 440px; min-height: 240px; overflow-y: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .term-mode { display: inline-flex; background: #0d1117; border: 1px solid #262f3f; border-radius: 6px; padding: 2px; gap: 2px; }
+    .term-mode button { background: transparent; border: 0; color: #94a3b8; font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+    .term-mode button.active { background: #2563eb; color: #ffffff; }
+    .host-logs-wrap { background: #090d14; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 540px; min-height: 240px; overflow-y: auto; }
+    .host-log-group { border: 1px solid #262f3f; border-radius: 8px; overflow: hidden; background: #0d1117; }
+    .host-log-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: #161c27; border-bottom: 1px solid #262f3f; cursor: pointer; user-select: none; }
+    .host-log-hd:hover { background: #1c2434; }
+    .host-log-title { display: flex; align-items: center; gap: 8px; font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; color: #f1f5f9; }
+    .host-log-meta { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #94a3b8; font-family: ui-monospace, monospace; }
+    .host-log-pre { margin: 0; padding: 10px 12px; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; max-height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
+    .popular-count { color: #60a5fa; font-weight: 600; font-size: 11px; margin-left: 6px; }
     .prog-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #1f2735; font-size: 13px; }
     .bar-wrap { width: 160px; height: 8px; background: #1f2735; border-radius: 99px; overflow: hidden; flex-shrink: 0; }
     .bar { height: 100%; background: #3b82f6; transition: width 0.25s ease; }
@@ -2206,6 +2388,7 @@ module.exports = { consoleaction: consoleaction };
                   </div>
                 </div>
                 <label class="row"><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
+                <label class="row"><input id="upgradeOutdated" type="checkbox" checked /> Run choco outdated and update any outdated apps</label>
                 <label class="row"><input id="confirmYes" type="checkbox" checked /> Auto-confirm prompts (-y)</label>
                 <label class="row"><input id="ignoreChecksums" type="checkbox" /> Ignore checksum mismatches</label>
                 <div class="muted">Runs silently as SYSTEM via MeshCentral native <span style="font-family:ui-monospace,monospace;">runcommands</span> (PowerShell).</div>
@@ -2252,9 +2435,18 @@ module.exports = { consoleaction: consoleaction };
       <div class="card" style="border-color:#262f3f;background:#090d14;">
         <div class="card-hd" style="background:#111622;border-color:#262f3f;color:#e6edf3;">
           <h2>Live Output Stream</h2>
-          <button id="clearLogBtn" type="button" class="btn btn-sm">Clear</button>
+          <div class="row">
+            <div class="term-mode" role="group" aria-label="Log view mode">
+              <button id="logModeTargetBtn" type="button" class="active">By Target</button>
+              <button id="logModeTimelineBtn" type="button">Timeline</button>
+            </div>
+            <button id="clearLogBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
         </div>
-        <pre id="logOutput" class="term">Ready. Waiting for deployment output...</pre>
+        <div id="logByTarget" class="host-logs-wrap">
+          <div class="muted">Ready. Waiting for deployment output...</div>
+        </div>
+        <pre id="logOutput" class="term" style="display:none;">Ready. Waiting for deployment output...</pre>
       </div>
     </div>
 
@@ -2312,9 +2504,14 @@ module.exports = { consoleaction: consoleaction };
     const selectedPkgs = new Set();
     const selectedNodes = new Set(PRESELECTED_NODE ? [PRESELECTED_NODE] : []);
     let catalog = [];
+    let popularPackages = [];
     let nodes = [];
     let schedules = [];
     let latestJob = null;
+    let logViewMode = 'target';
+    const collapsedLogHosts = new Set();
+    let renderedLogJobId = null;
+    let renderedLogEntries = [];
 
     function apiUrl(view) {
       return '/pluginadmin.ashx?pin=' + encodeURIComponent(PIN) + '&view=' + encodeURIComponent(view);
@@ -2347,7 +2544,10 @@ module.exports = { consoleaction: consoleaction };
       if (list.length === 0) {
         const empty = document.createElement('span');
         empty.className = 'muted';
-        empty.textContent = 'Select one or more packages above.';
+        const runOutdated = document.getElementById('upgradeOutdated').checked;
+        empty.textContent = runOutdated
+          ? 'No new packages queued — will run choco outdated and update outdated apps.'
+          : 'Select one or more packages above.';
         host.appendChild(empty);
         return;
       }
@@ -2377,11 +2577,18 @@ module.exports = { consoleaction: consoleaction };
       const btn = document.getElementById('deployBtn');
       const pc = selectedPkgs.size;
       const nc = selectedNodes.size;
+      const runOutdated = document.getElementById('upgradeOutdated').checked;
       document.getElementById('selectedPkgSummary').textContent = pc + ' package' + (pc === 1 ? '' : 's') + ' queued';
       document.getElementById('nodeCount').textContent = nc + ' selected';
-      btn.disabled = pc === 0 || nc === 0;
+      btn.disabled = nc === 0 || (pc === 0 && !runOutdated);
       const verb = document.getElementById('actionSelect').value;
-      btn.textContent = btn.disabled ? 'Select packages and devices to deploy' : ('Run ' + verb + ' (' + pc + ' pkg -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')');
+      if (btn.disabled) {
+        btn.textContent = nc === 0 ? 'Select devices to deploy' : 'Select packages or enable outdated updates';
+      } else if (pc === 0 && runOutdated) {
+        btn.textContent = 'Check outdated & update (' + nc + ' device' + (nc === 1 ? '' : 's') + ')';
+      } else {
+        btn.textContent = 'Run ' + verb + ' (' + pc + ' pkg' + (runOutdated ? ' + outdated' : '') + ' -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')';
+      }
       renderSelectedPkgQueue();
     }
 
@@ -2391,10 +2598,58 @@ module.exports = { consoleaction: consoleaction };
       return n > 0 ? n + ' downloads' : '';
     }
 
+    function getMergedPackagesForDisplay() {
+      const q = document.getElementById('pkgSearch').value.trim();
+      const popById = new Map();
+      for (const pop of popularPackages) {
+        popById.set(String(pop.id || '').toLowerCase(), pop);
+      }
+      if (q) {
+        return catalog.map((pkg) => {
+          const pop = popById.get(String(pkg.id || '').toLowerCase());
+          return pop ? Object.assign({}, pkg, { installCount: pop.count }) : pkg;
+        });
+      }
+      const catalogById = new Map();
+      for (const pkg of catalog) {
+        catalogById.set(String(pkg.id || '').toLowerCase(), pkg);
+      }
+      const seen = new Set();
+      const merged = [];
+      for (const pop of popularPackages.slice(0, 10)) {
+        const key = String(pop.id || '').toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const match = catalogById.get(key);
+        if (match) {
+          merged.push(Object.assign({}, match, { installCount: pop.count, isTrackedPopular: true }));
+        } else {
+          merged.push({
+            id: pop.id,
+            title: pop.title || pop.id,
+            version: 'latest',
+            summary: 'Installed from ChocoMesh — kept in Popular Packages (up to 10).',
+            authors: 'Popular Package',
+            downloads: 0,
+            installCount: pop.count,
+            isTrackedPopular: true,
+          });
+        }
+      }
+      for (const pkg of catalog) {
+        const key = String(pkg.id || '').toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(pkg);
+      }
+      return merged;
+    }
+
     function renderPackages() {
       const list = document.getElementById('pkgList');
       list.textContent = '';
-      if (!catalog.length) {
+      const displayList = getMergedPackagesForDisplay();
+      if (!displayList.length) {
         const empty = document.createElement('div');
         empty.className = 'card-bd muted';
         const q = document.getElementById('pkgSearch').value.trim();
@@ -2404,7 +2659,7 @@ module.exports = { consoleaction: consoleaction };
         list.appendChild(empty);
         return;
       }
-      for (const pkg of catalog) {
+      for (const pkg of displayList) {
         const row = document.createElement('div');
         const isSel = selectedPkgs.has(pkg.id);
         row.className = 'item' + (isSel ? ' selected' : '');
@@ -2423,6 +2678,12 @@ module.exports = { consoleaction: consoleaction };
         id.textContent = pkg.id + ' · ' + pkg.version;
         top.appendChild(t);
         top.appendChild(id);
+        if (pkg.installCount) {
+          const popTag = document.createElement('span');
+          popTag.className = 'popular-count';
+          popTag.textContent = 'Popular · ' + pkg.installCount + ' install' + (pkg.installCount === 1 ? '' : 's');
+          top.appendChild(popTag);
+        }
         const sub = document.createElement('div');
         sub.className = 'item-sub';
         sub.textContent = pkg.summary;
@@ -2446,6 +2707,15 @@ module.exports = { consoleaction: consoleaction };
         });
         list.appendChild(row);
       }
+    }
+
+    async function loadPopularPackages() {
+      try {
+        const res = await fetch(apiUrl('popular'));
+        const data = await res.json();
+        popularPackages = Array.isArray(data.popular) ? data.popular : [];
+        renderPackages();
+      } catch (err) {}
     }
 
     async function loadPackages(query) {
@@ -2773,27 +3043,113 @@ module.exports = { consoleaction: consoleaction };
       return true;
     }
 
-    let renderedLogJobId = null;
-    let renderedLogCount = 0;
+    function setLogViewMode(mode) {
+      logViewMode = mode === 'timeline' ? 'timeline' : 'target';
+      document.getElementById('logModeTargetBtn').classList.toggle('active', logViewMode === 'target');
+      document.getElementById('logModeTimelineBtn').classList.toggle('active', logViewMode === 'timeline');
+      document.getElementById('logByTarget').style.display = logViewMode === 'target' ? 'flex' : 'none';
+      document.getElementById('logOutput').style.display = logViewMode === 'timeline' ? 'block' : 'none';
+      renderLogsView();
+    }
+
+    function renderLogsView() {
+      const targetWrap = document.getElementById('logByTarget');
+      const timelineEl = document.getElementById('logOutput');
+      if (!renderedLogEntries.length && (!latestJob || !latestJob.machines || Object.keys(latestJob.machines).length === 0)) {
+        targetWrap.textContent = '';
+        const waiting = document.createElement('div');
+        waiting.className = 'muted';
+        waiting.textContent = 'Ready. Waiting for deployment output...';
+        targetWrap.appendChild(waiting);
+        timelineEl.textContent = 'Ready. Waiting for deployment output...';
+        return;
+      }
+
+      timelineEl.textContent = renderedLogEntries
+        .map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg)
+        .join('\\n');
+      timelineEl.scrollTop = timelineEl.scrollHeight;
+
+      const byHost = new Map();
+      const machineMeta = new Map();
+      if (latestJob && latestJob.machines) {
+        for (const m of Object.values(latestJob.machines)) {
+          const h = m.hostname || m.nodeId || 'SYSTEM';
+          machineMeta.set(h, m);
+          if (!byHost.has(h)) byHost.set(h, []);
+        }
+      }
+      for (const entry of renderedLogEntries) {
+        const h = entry.hostname || 'SYSTEM';
+        if (!byHost.has(h)) byHost.set(h, []);
+        byHost.get(h).push(entry);
+      }
+
+      targetWrap.textContent = '';
+      for (const pair of byHost.entries()) {
+        const hostname = pair[0];
+        const entries = pair[1];
+        const meta = machineMeta.get(hostname) || {};
+        const status = meta.status || 'running';
+        const isCollapsed = collapsedLogHosts.has(hostname);
+
+        const group = document.createElement('div');
+        group.className = 'host-log-group';
+        group.setAttribute('data-host', hostname);
+
+        const hd = document.createElement('div');
+        hd.className = 'host-log-hd';
+        const title = document.createElement('div');
+        title.className = 'host-log-title';
+        const chev = document.createElement('span');
+        chev.textContent = isCollapsed ? '▸' : '▾';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = hostname;
+        title.appendChild(chev);
+        title.appendChild(nameSpan);
+
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'host-log-meta';
+        const stSpan = document.createElement('span');
+        stSpan.textContent = status + (meta.progress !== undefined ? ' · ' + meta.progress + '%' : '');
+        stSpan.style.color = status === 'completed' ? '#4ade80' : status === 'failed' ? '#f87171' : '#60a5fa';
+        const cntSpan = document.createElement('span');
+        cntSpan.textContent = entries.length + ' line' + (entries.length === 1 ? '' : 's');
+        metaDiv.appendChild(stSpan);
+        metaDiv.appendChild(cntSpan);
+
+        hd.appendChild(title);
+        hd.appendChild(metaDiv);
+        hd.onclick = () => {
+          if (collapsedLogHosts.has(hostname)) collapsedLogHosts.delete(hostname);
+          else collapsedLogHosts.add(hostname);
+          renderLogsView();
+        };
+        group.appendChild(hd);
+
+        if (!isCollapsed) {
+          const pre = document.createElement('pre');
+          pre.className = 'host-log-pre';
+          pre.textContent = entries.length
+            ? entries.map((l) => '[' + l.ts + '] ' + l.msg).join('\\n')
+            : 'Waiting for output from ' + hostname + '...';
+          group.appendChild(pre);
+          pre.scrollTop = pre.scrollHeight;
+        }
+        targetWrap.appendChild(group);
+      }
+    }
 
     function syncLogsFromJob(job) {
       if (!job || !Array.isArray(job.logs)) return;
-      const logBox = document.getElementById('logOutput');
       if (renderedLogJobId !== job.id) {
         renderedLogJobId = job.id;
-        renderedLogCount = 0;
-        logBox.textContent = '';
+        renderedLogEntries = [];
       }
-      if (job.logs.length > renderedLogCount) {
-        const chunk = job.logs
-          .slice(renderedLogCount)
-          .map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg)
-          .join('\\n') + '\\n';
-        if (logBox.textContent.startsWith('Ready. Waiting')) logBox.textContent = '';
-        logBox.textContent += chunk;
-        renderedLogCount = job.logs.length;
-        logBox.scrollTop = logBox.scrollHeight;
+      if (job.logs.length > renderedLogEntries.length) {
+        renderedLogEntries = job.logs.slice();
       }
+      renderLogsView();
     }
 
     async function loadJobs() {
@@ -2802,8 +3158,12 @@ module.exports = { consoleaction: consoleaction };
         const data = await res.json();
         const jobs = Array.isArray(data.jobs) ? data.jobs : [];
         if (jobs.length > 0) {
+          const wasRunning = latestJob && latestJob.id === jobs[0].id && latestJob.status === 'running';
           renderProgress(jobs[0]);
           syncLogsFromJob(jobs[0]);
+          if (wasRunning && jobs[0].status !== 'running') {
+            loadPopularPackages();
+          }
         }
       } catch (err) {}
     }
@@ -2839,6 +3199,7 @@ module.exports = { consoleaction: consoleaction };
       updateDeployButton();
     });
     document.getElementById('actionSelect').addEventListener('change', updateDeployButton);
+    document.getElementById('upgradeOutdated').addEventListener('change', updateDeployButton);
     document.getElementById('refreshNodesBtn').addEventListener('click', loadNodes);
     document.getElementById('nodeSearch').addEventListener('input', (e) => {
       nodeFilterQuery = e.target.value || '';
@@ -2862,8 +3223,11 @@ module.exports = { consoleaction: consoleaction };
       renderNodes();
       updateDeployButton();
     });
+    document.getElementById('logModeTargetBtn').addEventListener('click', () => setLogViewMode('target'));
+    document.getElementById('logModeTimelineBtn').addEventListener('click', () => setLogViewMode('timeline'));
     document.getElementById('clearLogBtn').addEventListener('click', () => {
-      document.getElementById('logOutput').textContent = '';
+      renderedLogEntries = [];
+      renderLogsView();
     });
 
     document.getElementById('clearPkgsBtn').addEventListener('click', () => {
@@ -2881,6 +3245,7 @@ module.exports = { consoleaction: consoleaction };
         nodeIds: Array.from(selectedNodes),
         options: {
           autoBootstrapChoco: document.getElementById('autoBootstrap').checked,
+          upgradeOutdated: document.getElementById('upgradeOutdated').checked,
           confirmYes: document.getElementById('confirmYes').checked,
           ignoreChecksums: document.getElementById('ignoreChecksums').checked,
         },
@@ -2948,27 +3313,37 @@ module.exports = { consoleaction: consoleaction };
       msg.textContent = res.ok ? (data.message || 'Test email sent') : (data.error || 'Email send failed');
     });
 
-    const logEl = document.getElementById('logOutput');
     const es = new EventSource(apiUrl('stream'));
     es.addEventListener('log', (evt) => {
       try {
         const data = JSON.parse(evt.data);
         if (data.jobId && latestJob && data.jobId !== latestJob.id) return;
-        const line = '[' + data.entry.ts + '] [' + data.entry.hostname + '] ' + data.entry.msg + '\\n';
-        if (logEl.textContent.startsWith('Ready. Waiting')) logEl.textContent = '';
-        if (latestJob && Array.isArray(latestJob.logs) && data.jobId === latestJob.id) {
+        if (data.jobId && renderedLogJobId !== data.jobId) {
           renderedLogJobId = data.jobId;
-          renderedLogCount += 1;
+          renderedLogEntries = [];
         }
-        logEl.textContent += line;
-        logEl.scrollTop = logEl.scrollHeight;
+        renderedLogEntries.push(data.entry);
+        renderLogsView();
       } catch (e) {}
     });
     es.addEventListener('job_update', (evt) => {
       try {
         const job = JSON.parse(evt.data);
+        const wasRunning = latestJob && latestJob.id === job.id && latestJob.status === 'running';
         renderProgress(job);
         syncLogsFromJob(job);
+        if (wasRunning && job.status !== 'running') {
+          loadPopularPackages();
+        }
+      } catch (e) {}
+    });
+    es.addEventListener('popular_update', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        if (Array.isArray(data.popular)) {
+          popularPackages = data.popular;
+          renderPackages();
+        }
       } catch (e) {}
     });
 
@@ -2979,6 +3354,7 @@ module.exports = { consoleaction: consoleaction };
       }
     }, 2000);
 
+    loadPopularPackages();
     loadPackages('');
     loadNodes();
     loadSchedules();

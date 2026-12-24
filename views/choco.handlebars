@@ -63,6 +63,17 @@
     .status-off { color: #64748b; font-size: 12px; }
     .opts { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; font-size: 13px; color: #cbd5e1; }
     .term { background: #090d14; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; padding: 14px; max-height: 440px; min-height: 240px; overflow-y: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .term-mode { display: inline-flex; background: #0d1117; border: 1px solid #262f3f; border-radius: 6px; padding: 2px; gap: 2px; }
+    .term-mode button { background: transparent; border: 0; color: #94a3b8; font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+    .term-mode button.active { background: #2563eb; color: #ffffff; }
+    .host-logs-wrap { background: #090d14; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 540px; min-height: 240px; overflow-y: auto; }
+    .host-log-group { border: 1px solid #262f3f; border-radius: 8px; overflow: hidden; background: #0d1117; }
+    .host-log-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; background: #161c27; border-bottom: 1px solid #262f3f; cursor: pointer; user-select: none; }
+    .host-log-hd:hover { background: #1c2434; }
+    .host-log-title { display: flex; align-items: center; gap: 8px; font-family: ui-monospace, monospace; font-size: 12px; font-weight: 700; color: #f1f5f9; }
+    .host-log-meta { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #94a3b8; font-family: ui-monospace, monospace; }
+    .host-log-pre { margin: 0; padding: 10px 12px; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; max-height: 240px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
+    .popular-count { color: #60a5fa; font-weight: 600; font-size: 11px; margin-left: 6px; }
     .prog-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #1f2735; font-size: 13px; }
     .bar-wrap { width: 160px; height: 8px; background: #1f2735; border-radius: 99px; overflow: hidden; flex-shrink: 0; }
     .bar { height: 100%; background: #3b82f6; transition: width 0.25s ease; }
@@ -126,6 +137,7 @@
                   </div>
                 </div>
                 <label class="row"><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
+                <label class="row"><input id="upgradeOutdated" type="checkbox" checked /> Run choco outdated and update any outdated apps</label>
                 <label class="row"><input id="confirmYes" type="checkbox" checked /> Auto-confirm prompts (-y)</label>
                 <label class="row"><input id="ignoreChecksums" type="checkbox" /> Ignore checksum mismatches</label>
                 <div class="muted">Runs silently as SYSTEM via MeshCentral native <span style="font-family:ui-monospace,monospace;">runcommands</span> (PowerShell).</div>
@@ -172,9 +184,18 @@
       <div class="card" style="border-color:#262f3f;background:#090d14;">
         <div class="card-hd" style="background:#111622;border-color:#262f3f;color:#e6edf3;">
           <h2>Live Output Stream</h2>
-          <button id="clearLogBtn" type="button" class="btn btn-sm">Clear</button>
+          <div class="row">
+            <div class="term-mode" role="group" aria-label="Log view mode">
+              <button id="logModeTargetBtn" type="button" class="active">By Target</button>
+              <button id="logModeTimelineBtn" type="button">Timeline</button>
+            </div>
+            <button id="clearLogBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
         </div>
-        <pre id="logOutput" class="term">Ready. Waiting for deployment output...</pre>
+        <div id="logByTarget" class="host-logs-wrap">
+          <div class="muted">Ready. Waiting for deployment output...</div>
+        </div>
+        <pre id="logOutput" class="term" style="display:none;">Ready. Waiting for deployment output...</pre>
       </div>
     </div>
 
@@ -232,9 +253,14 @@
     const selectedPkgs = new Set();
     const selectedNodes = new Set(PRESELECTED_NODE ? [PRESELECTED_NODE] : []);
     let catalog = [];
+    let popularPackages = [];
     let nodes = [];
     let schedules = [];
     let latestJob = null;
+    let logViewMode = 'target';
+    const collapsedLogHosts = new Set();
+    let renderedLogJobId = null;
+    let renderedLogEntries = [];
 
     function apiUrl(view) {
       return '/pluginadmin.ashx?pin=' + encodeURIComponent(PIN) + '&view=' + encodeURIComponent(view);
@@ -267,7 +293,10 @@
       if (list.length === 0) {
         const empty = document.createElement('span');
         empty.className = 'muted';
-        empty.textContent = 'Select one or more packages above.';
+        const runOutdated = document.getElementById('upgradeOutdated').checked;
+        empty.textContent = runOutdated
+          ? 'No new packages queued — will run choco outdated and update outdated apps.'
+          : 'Select one or more packages above.';
         host.appendChild(empty);
         return;
       }
@@ -297,11 +326,18 @@
       const btn = document.getElementById('deployBtn');
       const pc = selectedPkgs.size;
       const nc = selectedNodes.size;
+      const runOutdated = document.getElementById('upgradeOutdated').checked;
       document.getElementById('selectedPkgSummary').textContent = pc + ' package' + (pc === 1 ? '' : 's') + ' queued';
       document.getElementById('nodeCount').textContent = nc + ' selected';
-      btn.disabled = pc === 0 || nc === 0;
+      btn.disabled = nc === 0 || (pc === 0 && !runOutdated);
       const verb = document.getElementById('actionSelect').value;
-      btn.textContent = btn.disabled ? 'Select packages and devices to deploy' : ('Run ' + verb + ' (' + pc + ' pkg -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')');
+      if (btn.disabled) {
+        btn.textContent = nc === 0 ? 'Select devices to deploy' : 'Select packages or enable outdated updates';
+      } else if (pc === 0 && runOutdated) {
+        btn.textContent = 'Check outdated & update (' + nc + ' device' + (nc === 1 ? '' : 's') + ')';
+      } else {
+        btn.textContent = 'Run ' + verb + ' (' + pc + ' pkg' + (runOutdated ? ' + outdated' : '') + ' -> ' + nc + ' device' + (nc === 1 ? '' : 's') + ')';
+      }
       renderSelectedPkgQueue();
     }
 
@@ -311,10 +347,58 @@
       return n > 0 ? n + ' downloads' : '';
     }
 
+    function getMergedPackagesForDisplay() {
+      const q = document.getElementById('pkgSearch').value.trim();
+      const popById = new Map();
+      for (const pop of popularPackages) {
+        popById.set(String(pop.id || '').toLowerCase(), pop);
+      }
+      if (q) {
+        return catalog.map((pkg) => {
+          const pop = popById.get(String(pkg.id || '').toLowerCase());
+          return pop ? Object.assign({}, pkg, { installCount: pop.count }) : pkg;
+        });
+      }
+      const catalogById = new Map();
+      for (const pkg of catalog) {
+        catalogById.set(String(pkg.id || '').toLowerCase(), pkg);
+      }
+      const seen = new Set();
+      const merged = [];
+      for (const pop of popularPackages.slice(0, 10)) {
+        const key = String(pop.id || '').toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const match = catalogById.get(key);
+        if (match) {
+          merged.push(Object.assign({}, match, { installCount: pop.count, isTrackedPopular: true }));
+        } else {
+          merged.push({
+            id: pop.id,
+            title: pop.title || pop.id,
+            version: 'latest',
+            summary: 'Installed from ChocoMesh — kept in Popular Packages (up to 10).',
+            authors: 'Popular Package',
+            downloads: 0,
+            installCount: pop.count,
+            isTrackedPopular: true,
+          });
+        }
+      }
+      for (const pkg of catalog) {
+        const key = String(pkg.id || '').toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(pkg);
+      }
+      return merged;
+    }
+
     function renderPackages() {
       const list = document.getElementById('pkgList');
       list.textContent = '';
-      if (!catalog.length) {
+      const displayList = getMergedPackagesForDisplay();
+      if (!displayList.length) {
         const empty = document.createElement('div');
         empty.className = 'card-bd muted';
         const q = document.getElementById('pkgSearch').value.trim();
@@ -324,7 +408,7 @@
         list.appendChild(empty);
         return;
       }
-      for (const pkg of catalog) {
+      for (const pkg of displayList) {
         const row = document.createElement('div');
         const isSel = selectedPkgs.has(pkg.id);
         row.className = 'item' + (isSel ? ' selected' : '');
@@ -343,6 +427,12 @@
         id.textContent = pkg.id + ' · ' + pkg.version;
         top.appendChild(t);
         top.appendChild(id);
+        if (pkg.installCount) {
+          const popTag = document.createElement('span');
+          popTag.className = 'popular-count';
+          popTag.textContent = 'Popular · ' + pkg.installCount + ' install' + (pkg.installCount === 1 ? '' : 's');
+          top.appendChild(popTag);
+        }
         const sub = document.createElement('div');
         sub.className = 'item-sub';
         sub.textContent = pkg.summary;
@@ -366,6 +456,15 @@
         });
         list.appendChild(row);
       }
+    }
+
+    async function loadPopularPackages() {
+      try {
+        const res = await fetch(apiUrl('popular'));
+        const data = await res.json();
+        popularPackages = Array.isArray(data.popular) ? data.popular : [];
+        renderPackages();
+      } catch (err) {}
     }
 
     async function loadPackages(query) {
@@ -693,27 +792,113 @@
       return true;
     }
 
-    let renderedLogJobId = null;
-    let renderedLogCount = 0;
+    function setLogViewMode(mode) {
+      logViewMode = mode === 'timeline' ? 'timeline' : 'target';
+      document.getElementById('logModeTargetBtn').classList.toggle('active', logViewMode === 'target');
+      document.getElementById('logModeTimelineBtn').classList.toggle('active', logViewMode === 'timeline');
+      document.getElementById('logByTarget').style.display = logViewMode === 'target' ? 'flex' : 'none';
+      document.getElementById('logOutput').style.display = logViewMode === 'timeline' ? 'block' : 'none';
+      renderLogsView();
+    }
+
+    function renderLogsView() {
+      const targetWrap = document.getElementById('logByTarget');
+      const timelineEl = document.getElementById('logOutput');
+      if (!renderedLogEntries.length && (!latestJob || !latestJob.machines || Object.keys(latestJob.machines).length === 0)) {
+        targetWrap.textContent = '';
+        const waiting = document.createElement('div');
+        waiting.className = 'muted';
+        waiting.textContent = 'Ready. Waiting for deployment output...';
+        targetWrap.appendChild(waiting);
+        timelineEl.textContent = 'Ready. Waiting for deployment output...';
+        return;
+      }
+
+      timelineEl.textContent = renderedLogEntries
+        .map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg)
+        .join('\n');
+      timelineEl.scrollTop = timelineEl.scrollHeight;
+
+      const byHost = new Map();
+      const machineMeta = new Map();
+      if (latestJob && latestJob.machines) {
+        for (const m of Object.values(latestJob.machines)) {
+          const h = m.hostname || m.nodeId || 'SYSTEM';
+          machineMeta.set(h, m);
+          if (!byHost.has(h)) byHost.set(h, []);
+        }
+      }
+      for (const entry of renderedLogEntries) {
+        const h = entry.hostname || 'SYSTEM';
+        if (!byHost.has(h)) byHost.set(h, []);
+        byHost.get(h).push(entry);
+      }
+
+      targetWrap.textContent = '';
+      for (const pair of byHost.entries()) {
+        const hostname = pair[0];
+        const entries = pair[1];
+        const meta = machineMeta.get(hostname) || {};
+        const status = meta.status || 'running';
+        const isCollapsed = collapsedLogHosts.has(hostname);
+
+        const group = document.createElement('div');
+        group.className = 'host-log-group';
+        group.setAttribute('data-host', hostname);
+
+        const hd = document.createElement('div');
+        hd.className = 'host-log-hd';
+        const title = document.createElement('div');
+        title.className = 'host-log-title';
+        const chev = document.createElement('span');
+        chev.textContent = isCollapsed ? '▸' : '▾';
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = hostname;
+        title.appendChild(chev);
+        title.appendChild(nameSpan);
+
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'host-log-meta';
+        const stSpan = document.createElement('span');
+        stSpan.textContent = status + (meta.progress !== undefined ? ' · ' + meta.progress + '%' : '');
+        stSpan.style.color = status === 'completed' ? '#4ade80' : status === 'failed' ? '#f87171' : '#60a5fa';
+        const cntSpan = document.createElement('span');
+        cntSpan.textContent = entries.length + ' line' + (entries.length === 1 ? '' : 's');
+        metaDiv.appendChild(stSpan);
+        metaDiv.appendChild(cntSpan);
+
+        hd.appendChild(title);
+        hd.appendChild(metaDiv);
+        hd.onclick = () => {
+          if (collapsedLogHosts.has(hostname)) collapsedLogHosts.delete(hostname);
+          else collapsedLogHosts.add(hostname);
+          renderLogsView();
+        };
+        group.appendChild(hd);
+
+        if (!isCollapsed) {
+          const pre = document.createElement('pre');
+          pre.className = 'host-log-pre';
+          pre.textContent = entries.length
+            ? entries.map((l) => '[' + l.ts + '] ' + l.msg).join('\n')
+            : 'Waiting for output from ' + hostname + '...';
+          group.appendChild(pre);
+          pre.scrollTop = pre.scrollHeight;
+        }
+        targetWrap.appendChild(group);
+      }
+    }
 
     function syncLogsFromJob(job) {
       if (!job || !Array.isArray(job.logs)) return;
-      const logBox = document.getElementById('logOutput');
       if (renderedLogJobId !== job.id) {
         renderedLogJobId = job.id;
-        renderedLogCount = 0;
-        logBox.textContent = '';
+        renderedLogEntries = [];
       }
-      if (job.logs.length > renderedLogCount) {
-        const chunk = job.logs
-          .slice(renderedLogCount)
-          .map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg)
-          .join('\n') + '\n';
-        if (logBox.textContent.startsWith('Ready. Waiting')) logBox.textContent = '';
-        logBox.textContent += chunk;
-        renderedLogCount = job.logs.length;
-        logBox.scrollTop = logBox.scrollHeight;
+      if (job.logs.length > renderedLogEntries.length) {
+        renderedLogEntries = job.logs.slice();
       }
+      renderLogsView();
     }
 
     async function loadJobs() {
@@ -722,8 +907,12 @@
         const data = await res.json();
         const jobs = Array.isArray(data.jobs) ? data.jobs : [];
         if (jobs.length > 0) {
+          const wasRunning = latestJob && latestJob.id === jobs[0].id && latestJob.status === 'running';
           renderProgress(jobs[0]);
           syncLogsFromJob(jobs[0]);
+          if (wasRunning && jobs[0].status !== 'running') {
+            loadPopularPackages();
+          }
         }
       } catch (err) {}
     }
@@ -759,6 +948,7 @@
       updateDeployButton();
     });
     document.getElementById('actionSelect').addEventListener('change', updateDeployButton);
+    document.getElementById('upgradeOutdated').addEventListener('change', updateDeployButton);
     document.getElementById('refreshNodesBtn').addEventListener('click', loadNodes);
     document.getElementById('nodeSearch').addEventListener('input', (e) => {
       nodeFilterQuery = e.target.value || '';
@@ -782,8 +972,11 @@
       renderNodes();
       updateDeployButton();
     });
+    document.getElementById('logModeTargetBtn').addEventListener('click', () => setLogViewMode('target'));
+    document.getElementById('logModeTimelineBtn').addEventListener('click', () => setLogViewMode('timeline'));
     document.getElementById('clearLogBtn').addEventListener('click', () => {
-      document.getElementById('logOutput').textContent = '';
+      renderedLogEntries = [];
+      renderLogsView();
     });
 
     document.getElementById('clearPkgsBtn').addEventListener('click', () => {
@@ -801,6 +994,7 @@
         nodeIds: Array.from(selectedNodes),
         options: {
           autoBootstrapChoco: document.getElementById('autoBootstrap').checked,
+          upgradeOutdated: document.getElementById('upgradeOutdated').checked,
           confirmYes: document.getElementById('confirmYes').checked,
           ignoreChecksums: document.getElementById('ignoreChecksums').checked,
         },
@@ -868,27 +1062,37 @@
       msg.textContent = res.ok ? (data.message || 'Test email sent') : (data.error || 'Email send failed');
     });
 
-    const logEl = document.getElementById('logOutput');
     const es = new EventSource(apiUrl('stream'));
     es.addEventListener('log', (evt) => {
       try {
         const data = JSON.parse(evt.data);
         if (data.jobId && latestJob && data.jobId !== latestJob.id) return;
-        const line = '[' + data.entry.ts + '] [' + data.entry.hostname + '] ' + data.entry.msg + '\n';
-        if (logEl.textContent.startsWith('Ready. Waiting')) logEl.textContent = '';
-        if (latestJob && Array.isArray(latestJob.logs) && data.jobId === latestJob.id) {
+        if (data.jobId && renderedLogJobId !== data.jobId) {
           renderedLogJobId = data.jobId;
-          renderedLogCount += 1;
+          renderedLogEntries = [];
         }
-        logEl.textContent += line;
-        logEl.scrollTop = logEl.scrollHeight;
+        renderedLogEntries.push(data.entry);
+        renderLogsView();
       } catch (e) {}
     });
     es.addEventListener('job_update', (evt) => {
       try {
         const job = JSON.parse(evt.data);
+        const wasRunning = latestJob && latestJob.id === job.id && latestJob.status === 'running';
         renderProgress(job);
         syncLogsFromJob(job);
+        if (wasRunning && job.status !== 'running') {
+          loadPopularPackages();
+        }
+      } catch (e) {}
+    });
+    es.addEventListener('popular_update', (evt) => {
+      try {
+        const data = JSON.parse(evt.data);
+        if (Array.isArray(data.popular)) {
+          popularPackages = data.popular;
+          renderPackages();
+        }
       } catch (e) {}
     });
 
@@ -899,6 +1103,7 @@
       }
     }, 2000);
 
+    loadPopularPackages();
     loadPackages('');
     loadNodes();
     loadSchedules();
