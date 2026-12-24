@@ -1,7 +1,7 @@
 {
   "name": "Chocolatey Software Deploy",
   "shortName": "choco",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "author": "rob-infoglobe",
   "description": "Remote Windows software deployment via Chocolatey with live log streaming, auto-bootstrap, bulk targeting, scheduled updates, and SMTP failure notifications.",
   "hasAdminPanel": true,

@@ -66,19 +66,19 @@ export function AlertsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#262f3f]">
         <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100">
             Failure Email Notifications
           </h1>
-          <p className="text-sm text-slate-600 max-w-2xl">
+          <p className="text-sm text-slate-400 max-w-2xl">
             Configure SMTP alerting for failed remote installations. Passwords are read exclusively from a server environment variable inside the MeshCentral plugin—never stored in plaintext config files.
           </p>
         </div>
         <button
           type="button"
           onClick={onSendPreviewAlert}
-          className="h-10 px-4 inline-flex items-center gap-2 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="h-10 px-4 inline-flex items-center gap-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <Send className="w-4 h-4" />
           Generate test alert
@@ -86,9 +86,9 @@ export function AlertsView({
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+        <section className="xl:col-span-6 bg-[#141923] border border-[#262f3f] rounded-xl p-5 space-y-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
+            <h2 className="text-sm font-semibold text-slate-100">
               SMTP & Trigger Policy
             </h2>
             <label className="flex items-center gap-2 text-sm cursor-pointer">
@@ -96,26 +96,26 @@ export function AlertsView({
                 type="checkbox"
                 checked={smtp.enabled}
                 onChange={(e) => onChangeSmtp({ ...smtp, enabled: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-300 text-blue-700"
+                className="h-4 w-4 rounded border-slate-600 bg-[#0d1117] text-blue-600"
               />
-              <span className="font-medium text-slate-800">Alerts enabled</span>
+              <span className="font-medium text-slate-200">Alerts enabled</span>
             </label>
           </div>
 
-          <label className="flex items-start gap-2.5 text-sm cursor-pointer bg-slate-50 border border-slate-200 rounded-lg p-3">
+          <label className="flex items-start gap-2.5 text-sm cursor-pointer bg-[#0d1117] border border-[#262f3f] rounded-lg p-3">
             <input
               type="checkbox"
               checked={smtp.useMeshCentralMail}
               onChange={(e) =>
                 onChangeSmtp({ ...smtp, useMeshCentralMail: e.target.checked })
               }
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-700"
+              className="mt-1 h-4 w-4 rounded border-slate-600 bg-[#0d1117] text-blue-600"
             />
             <span>
-              <span className="font-medium text-slate-900 block">
+              <span className="font-medium text-slate-100 block">
                 Use MeshCentral built-in mailserver first
               </span>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-400">
                 Delegates to MeshCentral&apos;s existing SMTP setup in config.json before falling back to custom nodemailer settings below.
               </span>
             </span>
@@ -123,30 +123,30 @@ export function AlertsView({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <label className="block space-y-1.5 sm:col-span-2">
-              <span className="text-xs font-medium text-slate-700">SMTP Host</span>
+              <span className="text-xs font-medium text-slate-300">SMTP Host</span>
               <input
                 type="text"
                 value={smtp.host}
                 onChange={(e) => onChangeSmtp({ ...smtp, host: e.target.value })}
-                className="w-full h-10 px-3 text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 px-3 text-sm font-mono bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">Port</span>
+              <span className="text-xs font-medium text-slate-300">Port</span>
               <input
                 type="number"
                 value={smtp.port}
                 onChange={(e) =>
                   onChangeSmtp({ ...smtp, port: Number(e.target.value) || 587 })
                 }
-                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">Encryption</span>
+              <span className="text-xs font-medium text-slate-300">Encryption</span>
               <select
                 value={smtp.secureMode}
                 onChange={(e) =>
@@ -155,7 +155,7 @@ export function AlertsView({
                     secureMode: e.target.value as SmtpConfig['secureMode'],
                   })
                 }
-                className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 px-3 text-sm bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               >
                 <option value="starttls">STARTTLS (587)</option>
                 <option value="tls">Implicit TLS (465)</option>
@@ -164,7 +164,7 @@ export function AlertsView({
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">Password env var name</span>
+              <span className="text-xs font-medium text-slate-300">Password env var name</span>
               <input
                 type="text"
                 value={smtp.passwordEnvVar}
@@ -174,35 +174,35 @@ export function AlertsView({
                     passwordEnvVar: e.target.value.replace(/[^A-Z0-9_]/gi, '').toUpperCase(),
                   })
                 }
-                className="w-full h-10 px-3 text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 px-3 text-sm font-mono bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">SMTP username</span>
+              <span className="text-xs font-medium text-slate-300">SMTP username</span>
               <input
                 type="text"
                 value={smtp.username}
                 onChange={(e) => onChangeSmtp({ ...smtp, username: e.target.value })}
-                className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 px-3 text-sm bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">From address</span>
+              <span className="text-xs font-medium text-slate-300">From address</span>
               <input
                 type="email"
                 value={smtp.fromAddress}
                 onChange={(e) => onChangeSmtp({ ...smtp, fromAddress: e.target.value })}
-                className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 px-3 text-sm bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </label>
           </div>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-700">
+            <span className="text-xs font-medium text-slate-300">
               Recipient addresses (comma-separated)
             </span>
             <input
@@ -210,13 +210,13 @@ export function AlertsView({
               value={recipientsInput}
               onChange={(e) => applyRecipients(e.target.value)}
               placeholder="it-ops@company.example, oncall@company.example"
-              className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+              className="w-full h-10 px-3 text-sm bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
             />
           </label>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">Delivery mode</span>
+              <span className="text-xs font-medium text-slate-300">Delivery mode</span>
               <select
                 value={smtp.triggerMode}
                 onChange={(e) =>
@@ -225,14 +225,14 @@ export function AlertsView({
                     triggerMode: e.target.value as SmtpConfig['triggerMode'],
                   })
                 }
-                className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900"
+                className="w-full h-10 px-3 text-sm bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               >
                 <option value="immediate">Immediate</option>
                 <option value="digest">Job digest</option>
               </select>
             </label>
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">Min failed hosts</span>
+              <span className="text-xs font-medium text-slate-300">Min failed hosts</span>
               <input
                 type="number"
                 min={1}
@@ -244,11 +244,11 @@ export function AlertsView({
                     minFailedMachines: Math.max(1, Number(e.target.value) || 1),
                   })
                 }
-                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-lg text-slate-900"
+                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </label>
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-700">Log tail lines</span>
+              <span className="text-xs font-medium text-slate-300">Log tail lines</span>
               <input
                 type="number"
                 min={5}
@@ -260,19 +260,19 @@ export function AlertsView({
                     includeLogTailLines: Math.max(5, Math.min(100, Number(e.target.value) || 25)),
                   })
                 }
-                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-lg text-slate-900"
+                className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 focus:border-blue-500 focus:outline-none"
               />
             </label>
           </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-            <span className="text-xs text-emerald-700 font-medium">
+          <div className="flex items-center justify-between pt-2 border-t border-[#1f2735]">
+            <span className="text-xs text-emerald-400 font-medium">
               {savedMessage || ''}
             </span>
             <button
               type="button"
               onClick={handleSaveToast}
-              className="h-9 px-4 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800"
+              className="h-9 px-4 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
             >
               Sync to plugin config
             </button>
@@ -280,9 +280,9 @@ export function AlertsView({
         </section>
 
         <div className="xl:col-span-6 space-y-5">
-          <section className="rounded-xl overflow-hidden border border-slate-800 bg-slate-900">
-            <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <span className="text-xs font-medium text-white flex items-center gap-1.5">
+          <section className="rounded-xl overflow-hidden border border-[#262f3f] bg-[#090d14]">
+            <div className="px-4 py-2.5 bg-[#111622] border-b border-[#262f3f] flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-100 flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-blue-400" />
                 {selectedAlert ? `Alert Preview (${selectedAlert.jobId})` : 'Sample Alert Payload'}
               </span>
@@ -293,12 +293,12 @@ export function AlertsView({
             </pre>
           </section>
 
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">
+          <section className="bg-[#141923] border border-[#262f3f] rounded-xl overflow-hidden">
+            <div className="px-4 py-3 bg-[#161c27] border-b border-[#262f3f] flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-100">
                 Triggered Alert Queue
               </h2>
-              <span className="text-xs font-mono text-slate-500 tabular-nums">
+              <span className="text-xs font-mono text-slate-400 tabular-nums">
                 {alerts.length} recorded
               </span>
             </div>
@@ -307,7 +307,7 @@ export function AlertsView({
                 Run a deployment that includes OPS-KIOSK-02 (or disable auto-bootstrap on a missing host) to capture a real failure alert here.
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+              <div className="divide-y divide-[#1f2735] max-h-72 overflow-y-auto">
                 {alerts.map((alert) => {
                   const isSelected = selectedAlert?.id === alert.id;
                   return (
@@ -316,18 +316,18 @@ export function AlertsView({
                       type="button"
                       onClick={() => setSelectedAlertId(alert.id)}
                       className={`w-full px-4 py-3 text-left transition-colors ${
-                        isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                        isSelected ? 'bg-blue-600/20' : 'hover:bg-[#1a2232]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-900 truncate">
+                        <span className="text-xs font-semibold text-slate-100 truncate">
                           {alert.subject}
                         </span>
-                        <span className="text-xs font-mono text-slate-500 shrink-0 tabular-nums">
+                        <span className="text-xs font-mono text-slate-400 shrink-0 tabular-nums">
                           {alert.timestamp}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
+                      <div className="text-xs text-slate-400 mt-0.5">
                         To: {alert.recipients.join(', ')}
                         <span aria-hidden="true" className="mx-1.5">·</span>
                         Hosts: {alert.failedMachines.join(', ')}

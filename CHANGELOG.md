@@ -2,6 +2,13 @@
 
 All notable changes to **ChocoMesh** (`rob-infoglobe/chocomesh`) are documented in this file.
 
+## 1.3.4 — 2026-12-23
+
+- Fixed remote deployments staying stuck at `queued` and `Live Output Stream` staying at `Ready. Waiting for deployment output...` by dispatching validated Chocolatey PowerShell scripts through MeshCentral's native `runcommands` protocol (`type: 1, runAsUser: 0, reply: true`) and capturing replies via `hook_processAgentData` (works on every Windows MeshAgent without requiring a custom agent-core rebuild).
+- Added immediate command logging on dispatch, friendly hostname resolution from MeshCentral's device DB, `already busy` error detection, 90-second slow-package notices, and 15-minute timeout handling.
+- Hardened real-time log streaming with `X-Accel-Buffering: no`, 15-second SSE keep-alives, immediate `POST` response log rendering, deduplicated log sync, and a 2-second polling fallback for active jobs.
+- Switched the MeshCentral plugin UI, panel wrapper, and web preview console to **Dark Mode** matching MeshCentral (`#0d1117` / `#141923` surfaces, `#262f3f` borders, `#e6edf3` text, blue accents).
+
 ## 1.3.3 — 2026-12-23
 
 - Fixed `"Unknown plugin action"` errors when deploying, saving schedules, saving SMTP settings, or sending test emails inside MeshCentral by switching plugin POST requests to `application/x-www-form-urlencoded` and adding a multi-format body parser in `choco.js`.

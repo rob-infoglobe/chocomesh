@@ -380,7 +380,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex bg-[#0d1117] text-[#e6edf3]">
       <Sidebar
         activeSection={activeSection}
         onSelect={setActiveSection}
@@ -393,24 +393,24 @@ export default function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-[#161b22]/95 backdrop-blur border-b border-[#262f3f] px-4 sm:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-md"
+              className="lg:hidden p-2 -ml-2 text-slate-400 hover:text-white rounded-md"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-500 hidden sm:inline whitespace-nowrap">
+              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">
                 MeshCentral Plugin
               </span>
-              <span aria-hidden="true" className="text-slate-300 hidden sm:inline">
+              <span aria-hidden="true" className="text-slate-600 hidden sm:inline">
                 /
               </span>
-              <span className="font-semibold text-slate-900 truncate whitespace-nowrap">
+              <span className="font-semibold text-slate-100 truncate whitespace-nowrap">
                 {SECTION_LABELS[activeSection]}
               </span>
             </div>
@@ -418,7 +418,7 @@ export default function App() {
 
           <div className="flex items-center gap-3 shrink-0">
             {zipToast && (
-              <span className="hidden md:inline text-xs font-medium text-emerald-700 whitespace-nowrap">
+              <span className="hidden md:inline text-xs font-medium text-emerald-400 whitespace-nowrap">
                 {zipToast}
               </span>
             )}
@@ -426,7 +426,7 @@ export default function App() {
               type="button"
               disabled={downloadingZip}
               onClick={handleDownloadZip}
-              className="h-9 px-3.5 inline-flex items-center gap-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:bg-slate-400 transition-colors whitespace-nowrap shrink-0"
+              className="h-9 px-3.5 inline-flex items-center gap-2 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:bg-slate-700 disabled:text-slate-400 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               Download Plugin

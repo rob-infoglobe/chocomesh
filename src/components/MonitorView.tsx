@@ -28,14 +28,14 @@ const STATUS_META: Record<
   MachineJobStatus,
   { label: string; color: string; barColor: string }
 > = {
-  queued: { label: 'Queued', color: 'text-slate-600', barColor: 'bg-slate-400' },
-  checking_choco: { label: 'Checking Chocolatey', color: 'text-blue-700', barColor: 'bg-blue-600' },
-  bootstrapping_choco: { label: 'Installing Chocolatey', color: 'text-amber-700', barColor: 'bg-amber-600' },
-  downloading: { label: 'Downloading', color: 'text-blue-700', barColor: 'bg-blue-600' },
-  installing: { label: 'Installing', color: 'text-blue-700', barColor: 'bg-blue-700' },
-  completed: { label: 'Completed', color: 'text-emerald-700', barColor: 'bg-emerald-600' },
-  failed: { label: 'Failed', color: 'text-red-700', barColor: 'bg-red-600' },
-  cancelled: { label: 'Cancelled', color: 'text-slate-500', barColor: 'bg-slate-400' },
+  queued: { label: 'Queued', color: 'text-slate-400', barColor: 'bg-slate-500' },
+  checking_choco: { label: 'Checking Chocolatey', color: 'text-blue-400', barColor: 'bg-blue-500' },
+  bootstrapping_choco: { label: 'Installing Chocolatey', color: 'text-amber-400', barColor: 'bg-amber-500' },
+  downloading: { label: 'Downloading', color: 'text-blue-400', barColor: 'bg-blue-500' },
+  installing: { label: 'Installing', color: 'text-blue-400', barColor: 'bg-blue-600' },
+  completed: { label: 'Completed', color: 'text-emerald-400', barColor: 'bg-emerald-500' },
+  failed: { label: 'Failed', color: 'text-red-400', barColor: 'bg-red-500' },
+  cancelled: { label: 'Cancelled', color: 'text-slate-400', barColor: 'bg-slate-500' },
 };
 
 const LEVEL_STYLES: Record<string, string> = {
@@ -87,19 +87,19 @@ export function MonitorView({
 
   if (!activeJob) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl px-6 py-16 text-center space-y-3">
-        <Terminal className="w-8 h-8 text-slate-400 mx-auto" />
-        <h1 className="text-lg font-semibold text-slate-900">
+      <div className="bg-[#141923] border border-[#262f3f] rounded-xl px-6 py-16 text-center space-y-3">
+        <Terminal className="w-8 h-8 text-slate-500 mx-auto" />
+        <h1 className="text-lg font-semibold text-slate-100">
           No deployments recorded yet
         </h1>
-        <p className="text-sm text-slate-600 max-w-md mx-auto">
+        <p className="text-sm text-slate-400 max-w-md mx-auto">
           Select Chocolatey packages and target Windows endpoints to stream real-time installation progress and stdout logs here.
         </p>
         <div className="pt-2">
           <button
             type="button"
             onClick={onGoToDeploy}
-            className="h-10 px-4 text-sm font-medium text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors"
+            className="h-10 px-4 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors"
           >
             Select packages to deploy
           </button>
@@ -142,16 +142,16 @@ export function MonitorView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-slate-200">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-[#262f3f]">
         <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 font-mono">
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400 font-mono">
             <span>{activeJob.id}</span>
             <span aria-hidden="true">·</span>
             <span>choco {activeJob.action}</span>
             <span aria-hidden="true">·</span>
             <span>{activeJob.packages.map((p) => p.id).join(', ')}</span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100">
             Live Installation Monitor
           </h1>
         </div>
@@ -162,7 +162,7 @@ export function MonitorView({
               value={activeJob.id}
               onChange={(e) => onSelectJob(e.target.value)}
               aria-label="Select deployment job"
-              className="h-9 px-3 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-800 focus:border-blue-600 focus:outline-none"
+              className="h-9 px-3 text-xs font-mono bg-[#0d1117] border border-[#334155] rounded-lg text-slate-200 focus:border-blue-500 focus:outline-none"
             >
               {jobs.map((j) => (
                 <option key={j.id} value={j.id}>
@@ -175,7 +175,7 @@ export function MonitorView({
             <button
               type="button"
               onClick={() => onCancelJob(activeJob.id)}
-              className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 whitespace-nowrap"
+              className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-red-400 bg-[#1c2330] border border-red-900/60 rounded-lg hover:bg-red-950/50 whitespace-nowrap"
             >
               <Square className="w-3.5 h-3.5" />
               Cancel Job
@@ -185,44 +185,44 @@ export function MonitorView({
       </div>
 
       {/* Summary Metrics Strip (flat dividers, no nested cards) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+      <div className="grid grid-cols-2 lg:grid-cols-4 bg-[#141923] border border-[#262f3f] rounded-xl divide-y lg:divide-y-0 lg:divide-x divide-[#262f3f]">
         <div className="p-4">
-          <p className="text-xs text-slate-500">Overall Progress</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
+          <p className="text-xs text-slate-400">Overall Progress</p>
+          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-100">
             {avgProgress}%
           </p>
         </div>
         <div className="p-4">
-          <p className="text-xs text-slate-500">Completed</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
+          <p className="text-xs text-slate-400">Completed</p>
+          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-400">
             {completedCount} / {activeJob.machines.length}
           </p>
         </div>
         <div className="p-4">
-          <p className="text-xs text-slate-500">Failed</p>
+          <p className="text-xs text-slate-400">Failed</p>
           <p
             className={`mt-1 text-2xl font-bold font-mono tabular-nums ${
-              failedCount > 0 ? 'text-red-700' : 'text-slate-900'
+              failedCount > 0 ? 'text-red-400' : 'text-slate-100'
             }`}
           >
             {failedCount}
           </p>
         </div>
         <div className="p-4">
-          <p className="text-xs text-slate-500">Failure Emails Queued</p>
-          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
+          <p className="text-xs text-slate-400">Failure Emails Queued</p>
+          <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-100">
             {activeJob.alertsTriggered.length}
           </p>
         </div>
       </div>
 
       {activeJob.alertsTriggered.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm">
-          <div className="flex items-start gap-2.5 text-red-900">
-            <MailWarning className="w-4 h-4 mt-0.5 shrink-0 text-red-700" />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-red-950/40 border border-red-900/60 rounded-xl px-4 py-3 text-sm">
+          <div className="flex items-start gap-2.5 text-red-200">
+            <MailWarning className="w-4 h-4 mt-0.5 shrink-0 text-red-400" />
             <span>
               Failure alert queued for{' '}
-              <strong className="font-semibold">
+              <strong className="font-semibold text-red-100">
                 {activeJob.alertsTriggered[0].recipients.join(', ')}
               </strong>{' '}
               covering {activeJob.alertsTriggered[0].failedMachines.join(', ')}.
@@ -231,7 +231,7 @@ export function MonitorView({
           <button
             type="button"
             onClick={onGoToAlerts}
-            className="text-xs font-semibold text-red-800 hover:underline whitespace-nowrap shrink-0 self-start sm:self-center"
+            className="text-xs font-semibold text-red-300 hover:text-red-200 hover:underline whitespace-nowrap shrink-0 self-start sm:self-center"
           >
             Inspect email alert
           </button>
@@ -239,19 +239,19 @@ export function MonitorView({
       )}
 
       {/* Per-Machine Progress Grid */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900">
+      <section className="bg-[#141923] border border-[#262f3f] rounded-xl overflow-hidden">
+        <div className="px-4 py-3 bg-[#161c27] border-b border-[#262f3f] flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-slate-100">
             Endpoint Progress
           </h2>
-          <span className="text-xs text-slate-500 font-mono">
+          <span className="text-xs text-slate-400 font-mono">
             Server-Sent Events (SSE)
           </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+              <tr className="bg-[#1a2130] border-b border-[#262f3f] text-xs font-medium text-slate-400">
                 <th className="px-4 py-2.5">Endpoint</th>
                 <th className="px-3 py-2.5">Phase</th>
                 <th className="px-3 py-2.5 w-52">Progress</th>
@@ -259,7 +259,7 @@ export function MonitorView({
                 <th className="px-4 py-2.5 text-right">Exit</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-[#1f2735] text-sm">
               {activeJob.machines.map((m) => {
                 const meta = STATUS_META[m.status];
                 const isRunning =
@@ -274,14 +274,14 @@ export function MonitorView({
                       setHostFilter(hostFilter === m.hostname ? 'ALL' : m.hostname)
                     }
                     className={`cursor-pointer transition-colors ${
-                      hostFilter === m.hostname ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                      hostFilter === m.hostname ? 'bg-blue-600/20' : 'hover:bg-[#1a2232]'
                     }`}
                   >
                     <td className="px-4 py-3">
-                      <div className="font-mono text-xs font-semibold text-slate-900">
+                      <div className="font-mono text-xs font-semibold text-slate-100">
                         {m.hostname}
                       </div>
-                      <div className="text-xs text-slate-500">
+                      <div className="text-xs text-slate-400">
                         {m.group}
                         {!m.chocoInstalledInitially && (
                           <>
@@ -300,28 +300,28 @@ export function MonitorView({
                         {meta.label}
                       </span>
                       {m.errorSummary && (
-                        <p className="text-xs text-red-600 mt-0.5 max-w-xs truncate">
+                        <p className="text-xs text-red-400 mt-0.5 max-w-xs truncate">
                           {m.errorSummary}
                         </p>
                       )}
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex items-center gap-2.5">
-                        <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div className="flex-1 h-2 bg-[#0d1117] rounded-full overflow-hidden border border-[#262f3f]">
                           <div
                             className={`h-full transition-all duration-300 ${meta.barColor}`}
                             style={{ width: `${m.progress}%` }}
                           />
                         </div>
-                        <span className="font-mono text-xs tabular-nums text-slate-600 w-9 text-right">
+                        <span className="font-mono text-xs tabular-nums text-slate-300 w-9 text-right">
                           {m.progress}%
                         </span>
                       </div>
                     </td>
-                    <td className="px-3 py-3 font-mono text-xs text-slate-600 whitespace-nowrap">
+                    <td className="px-3 py-3 font-mono text-xs text-slate-300 whitespace-nowrap">
                       {m.currentPackage || '—'}
                     </td>
-                    <td className="px-4 py-3 font-mono text-xs text-right tabular-nums text-slate-700 whitespace-nowrap">
+                    <td className="px-4 py-3 font-mono text-xs text-right tabular-nums text-slate-300 whitespace-nowrap">
                       {m.exitCode === null ? '—' : m.exitCode}
                     </td>
                   </tr>
@@ -332,15 +332,15 @@ export function MonitorView({
         </div>
       </section>
 
-      {/* Dark Slate Live Log Terminal */}
-      <section className="rounded-xl overflow-hidden border border-slate-800 bg-slate-900">
-        <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+      {/* Dark Live Log Terminal */}
+      <section className="rounded-xl overflow-hidden border border-[#262f3f] bg-[#090d14]">
+        <div className="px-4 py-2.5 bg-[#111622] border-b border-[#262f3f] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 text-xs text-slate-300">
-            <span className="font-medium text-white flex items-center gap-1.5">
+            <span className="font-medium text-slate-100 flex items-center gap-1.5">
               <Terminal className="w-3.5 h-3.5 text-blue-400" />
               Live Log Stream
             </span>
-            <span className="font-mono text-slate-500 tabular-nums">
+            <span className="font-mono text-slate-400 tabular-nums">
               {filteredLogs.length} lines
             </span>
           </div>
@@ -350,7 +350,7 @@ export function MonitorView({
               value={hostFilter}
               onChange={(e) => setHostFilter(e.target.value)}
               aria-label="Filter logs by host"
-              className="h-7 px-2 text-xs font-mono bg-slate-900 border border-slate-700 rounded text-slate-200 focus:border-blue-500 focus:outline-none"
+              className="h-7 px-2 text-xs font-mono bg-[#0d1117] border border-[#334155] rounded text-slate-200 focus:border-blue-500 focus:outline-none"
             >
               <option value="ALL">All hosts</option>
               {activeJob.machines.map((m) => (
@@ -364,7 +364,7 @@ export function MonitorView({
               value={levelFilter}
               onChange={(e) => setLevelFilter(e.target.value)}
               aria-label="Filter logs by severity"
-              className="h-7 px-2 text-xs bg-slate-900 border border-slate-700 rounded text-slate-200 focus:border-blue-500 focus:outline-none"
+              className="h-7 px-2 text-xs bg-[#0d1117] border border-[#334155] rounded text-slate-200 focus:border-blue-500 focus:outline-none"
             >
               <option value="ALL">All levels</option>
               <option value="info">Info</option>
@@ -380,7 +380,7 @@ export function MonitorView({
                 type="checkbox"
                 checked={autoScroll}
                 onChange={(e) => setAutoScroll(e.target.checked)}
-                className="rounded border-slate-600 bg-slate-800 text-blue-500"
+                className="rounded border-slate-600 bg-[#0d1117] text-blue-500"
               />
               Auto-scroll
             </label>
@@ -388,7 +388,7 @@ export function MonitorView({
             <button
               type="button"
               onClick={handleCopyLogs}
-              className="h-7 px-2.5 inline-flex items-center gap-1 text-xs text-slate-200 bg-slate-800 rounded hover:bg-slate-700 whitespace-nowrap"
+              className="h-7 px-2.5 inline-flex items-center gap-1 text-xs text-slate-200 bg-[#1c2330] border border-[#334155] rounded hover:bg-[#263042] whitespace-nowrap"
             >
               <Copy className="w-3 h-3" />
               {copied ? 'Copied' : 'Copy'}
@@ -396,7 +396,7 @@ export function MonitorView({
             <button
               type="button"
               onClick={handleDownloadLogs}
-              className="h-7 px-2.5 inline-flex items-center gap-1 text-xs text-slate-200 bg-slate-800 rounded hover:bg-slate-700 whitespace-nowrap"
+              className="h-7 px-2.5 inline-flex items-center gap-1 text-xs text-slate-200 bg-[#1c2330] border border-[#334155] rounded hover:bg-[#263042] whitespace-nowrap"
             >
               <Download className="w-3 h-3" />
               Save log

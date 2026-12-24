@@ -1,6 +1,6 @@
 /**
  * MeshCentral Plugin: Chocolatey Software Deploy (choco)
- * Version: 1.3.3
+ * Version: 1.3.4
  *
  * Server-side plugin module handling:
  * - Admin panel & device panel HTTP endpoints
@@ -29,6 +29,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
   obj.configPath = path.join(__dirname, 'config.json');
   obj.schedulesPath = path.join(obj.dataDir, 'scheduler.json');
   obj.jobs = new Map();
+  obj.nodeNames = new Map();
   obj.sseClients = new Set();
   obj.schedulerTimer = null;
   obj.lastMinuteStamp = '';
@@ -187,7 +188,131 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     });
   }
 
-  // Dispatch Chocolatey job to one or more connected Windows MeshAgents
+  function appendJobLog(job, nodeId, hostname, level, message) {
+    const text = String(message || '').replace(/\r/g, '');
+    if (!text.trim()) return;
+    const entry = {
+      ts: new Date().toISOString(),
+      hostname: hostname || nodeId || 'SYSTEM',
+      level: level || 'stdout',
+      msg: text,
+    };
+    job.logs.push(entry);
+    if (job.logs.length > 2000) job.logs.shift();
+    broadcastEvent('log', { jobId: job.id, nodeId, entry });
+  }
+
+  function buildChocoCommandPreview(action, packages, options) {
+    const args = [];
+    if (action === 'upgrade_all') {
+      args.push('upgrade', 'all');
+    } else {
+      const verb = action === 'upgrade' ? 'upgrade' : (action === 'uninstall' ? 'uninstall' : 'install');
+      args.push(verb, ...packages);
+    }
+    if (options.confirmYes !== false) args.push('-y');
+    if (options.noProgress !== false) args.push('--no-progress');
+    if (options.ignoreChecksums) args.push('--ignore-checksums');
+    if (action === 'upgrade_all' && Array.isArray(options.excludedPackages) && options.excludedPackages.length > 0) {
+      const safeEx = sanitizePackageIds(options.excludedPackages);
+      if (safeEx.length > 0) args.push('--except=' + safeEx.join(','));
+    }
+    return { verb: args[0], args, display: 'choco ' + args.join(' ') };
+  }
+
+  function psQuote(val) {
+    return "'" + String(val || '').replace(/'/g, "''") + "'";
+  }
+
+  function buildWindowsChocoScript(action, packages, options) {
+    const cmdInfo = buildChocoCommandPreview(action, packages, options);
+    const safeUrl =
+      typeof options.bootstrapUrl === 'string' && options.bootstrapUrl.indexOf('https://community.chocolatey.org/') === 0
+        ? options.bootstrapUrl
+        : 'https://community.chocolatey.org/install.ps1';
+    const psArgs = cmdInfo.args.map(psQuote).join(', ');
+    const lines = [
+      "$ErrorActionPreference = 'Continue'",
+      "$ProgressPreference = 'SilentlyContinue'",
+      'try {',
+      "  $choco = $null",
+      "  if (Test-Path 'C:\ProgramData\chocolatey\bin\choco.exe') { $choco = 'C:\ProgramData\chocolatey\bin\choco.exe' }",
+      "  elseif (Get-Command choco -ErrorAction SilentlyContinue) { $choco = (Get-Command choco).Source }",
+      '  if (-not $choco) {',
+      options.autoBootstrapChoco !== false
+        ? [
+            "    Write-Output '[CHOCO] Chocolatey not detected. Bootstrapping via TLS 1.2...'",
+            '    Set-ExecutionPolicy Bypass -Scope Process -Force',
+            '    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072',
+            '    iex ((New-Object System.Net.WebClient).DownloadString(' + psQuote(safeUrl) + '))',
+            "    if (Test-Path 'C:\ProgramData\chocolatey\bin\choco.exe') { $choco = 'C:\ProgramData\chocolatey\bin\choco.exe' }",
+            "    elseif (Get-Command choco -ErrorAction SilentlyContinue) { $choco = (Get-Command choco).Source }",
+            "    if (-not $choco) { Write-Output 'CHOCOMESH_ERROR=Chocolatey bootstrap finished but choco.exe was not found.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; exit 1 }",
+            "    Write-Output ('[CHOCO] Chocolatey installed at ' + $choco)",
+          ].join('\n')
+        : "    Write-Output 'CHOCOMESH_ERROR=Chocolatey is not installed and auto-bootstrap is disabled.'; Write-Output 'CHOCOMESH_EXIT_CODE=1'; exit 1",
+      '  } else {',
+      "    Write-Output ('[CHOCO] Detected Chocolatey at ' + $choco)",
+      '  }',
+      '  $chocoArgs = @(' + psArgs + ')',
+      "  Write-Output ('[CHOCO] Executing as SYSTEM: ' + $choco + ' ' + ($chocoArgs -join ' '))",
+      '  & $choco @chocoArgs 2>&1 | ForEach-Object { Write-Output $_ }',
+      '  $exitCode = $LASTEXITCODE',
+      '  if ($null -eq $exitCode) { $exitCode = 0 }',
+      "  Write-Output ('CHOCOMESH_EXIT_CODE=' + $exitCode)",
+      '} catch {',
+      "  Write-Output ('CHOCOMESH_ERROR=' + $_.Exception.Message)",
+      "  Write-Output 'CHOCOMESH_EXIT_CODE=1'",
+      '}',
+    ];
+    return lines.join('\n');
+  }
+
+  function resolveHostname(nodeId, ws) {
+    if (obj.nodeNames.has(nodeId)) return obj.nodeNames.get(nodeId);
+    if (ws && ws.name) return ws.name;
+    if (obj.meshServer && obj.meshServer.webserver && obj.meshServer.webserver.nodes && obj.meshServer.webserver.nodes[nodeId]) {
+      return obj.meshServer.webserver.nodes[nodeId].name || nodeId;
+    }
+    return nodeId;
+  }
+
+  function watchJobTimeouts() {
+    const now = Date.now();
+    for (const job of obj.jobs.values()) {
+      if (job.status !== 'running') continue;
+      let changed = false;
+      for (const m of Object.values(job.machines)) {
+        if (m.status !== 'queued' && m.status !== 'running' && m.status !== 'bootstrapping') continue;
+        const elapsed = now - (m.startedAtMs || now);
+        if (!m.warnedSlow && elapsed > 90000) {
+          m.warnedSlow = true;
+          appendJobLog(
+            job,
+            m.nodeId,
+            m.hostname,
+            'warn',
+            'Still waiting for MeshAgent command output (90s elapsed). Large Chocolatey packages can take a few minutes before finishing.'
+          );
+          changed = true;
+        }
+        if (elapsed > 15 * 60 * 1000) {
+          m.status = 'failed';
+          m.progress = 100;
+          m.exitCode = -2;
+          m.error = 'Timed out after 15 minutes waiting for MeshAgent reply.';
+          appendJobLog(job, m.nodeId, m.hostname, 'error', m.error);
+          changed = true;
+        }
+      }
+      if (changed) {
+        broadcastEvent('job_update', job);
+        checkJobCompletion(job);
+      }
+    }
+  }
+
+  // Dispatch Chocolatey job to one or more connected Windows MeshAgents via native MeshCentral runcommands
   function dispatchJob({ action, nodeIds, packages, options, triggeredBy }) {
     const validPackages = sanitizePackageIds(packages);
     if (!Array.isArray(nodeIds) || nodeIds.length === 0) {
@@ -199,73 +324,88 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     const settings = loadSettings();
     const jobId = 'job-' + crypto.randomBytes(4).toString('hex');
+    const mergedOptions = Object.assign(
+      {
+        autoBootstrapChoco: true,
+        bootstrapUrl: settings.bootstrapUrl || 'https://community.chocolatey.org/install.ps1',
+        confirmYes: true,
+        ignoreChecksums: false,
+        noProgress: true,
+      },
+      options || {}
+    );
+    const pkgList = action === 'upgrade_all' ? ['all'] : validPackages;
+    const cmdInfo = buildChocoCommandPreview(action, pkgList, mergedOptions);
+
     const job = {
       id: jobId,
       action,
+      commandPreview: cmdInfo.display,
       triggeredBy: triggeredBy || 'admin',
       createdAt: new Date().toISOString(),
       status: 'running',
-      packages: action === 'upgrade_all' ? ['all'] : validPackages,
-      options: Object.assign(
-        {
-          autoBootstrapChoco: true,
-          bootstrapUrl: settings.bootstrapUrl || 'https://community.chocolatey.org/install.ps1',
-          confirmYes: true,
-          ignoreChecksums: false,
-          noProgress: true,
-        },
-        options || {}
-      ),
+      packages: pkgList,
+      options: mergedOptions,
       machines: {},
       logs: [],
     };
 
+    const psScript = buildWindowsChocoScript(action, pkgList, mergedOptions);
+    const encodedPs = Buffer.from(psScript, 'utf16le').toString('base64');
+    const cmdLine = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + encodedPs;
+
+    const nowMs = Date.now();
     for (const nodeId of nodeIds) {
-      const ws = obj.meshServer.webserver && obj.meshServer.webserver.wsagents
+      const ws = obj.meshServer && obj.meshServer.webserver && obj.meshServer.webserver.wsagents
         ? obj.meshServer.webserver.wsagents[nodeId]
         : null;
-      const hostname = (ws && ws.dbNodeKey && ws.name) ? ws.name : nodeId;
+      const hostname = resolveHostname(nodeId, ws);
+      const tag = 'choco:' + jobId + ':' + nodeId;
+
       job.machines[nodeId] = {
         nodeId,
         hostname,
-        status: ws ? 'queued' : 'failed',
-        progress: 0,
+        status: ws ? 'running' : 'failed',
+        progress: ws ? 15 : 0,
+        command: cmdInfo.display,
+        startedAtMs: nowMs,
+        warnedSlow: false,
         exitCode: ws ? null : -1,
         error: ws ? null : 'MeshAgent is offline or unreachable.',
       };
 
-      if (ws) {
-        const startEntry = {
-          ts: new Date().toISOString(),
+      if (ws && typeof ws.send === 'function') {
+        appendJobLog(
+          job,
+          nodeId,
           hostname,
-          level: 'info',
-          msg: 'Dispatched choco ' + action + ' [' + job.packages.join(', ') + '] to MeshAgent (SYSTEM).',
-        };
-        job.logs.push(startEntry);
-        ws.send(JSON.stringify({
-          action: 'plugin',
-          plugin: PLUGIN_SHORT_NAME,
-          pluginaction: 'choco_execute',
-          jobId,
-          command: action,
-          packages: job.packages,
-          options: job.options,
-        }));
+          'info',
+          'Sending to MeshAgent (SYSTEM): ' + cmdInfo.display + ' [waiting for output...]'
+        );
+        try {
+          ws.send(JSON.stringify({
+            action: 'runcommands',
+            type: 1,
+            cmds: cmdLine,
+            runAsUser: 0,
+            reply: true,
+            sessionid: tag,
+            responseid: tag,
+          }));
+        } catch (err) {
+          job.machines[nodeId].status = 'failed';
+          job.machines[nodeId].progress = 100;
+          job.machines[nodeId].exitCode = -1;
+          job.machines[nodeId].error = 'Failed to send command over MeshAgent socket: ' + err.message;
+          appendJobLog(job, nodeId, hostname, 'error', job.machines[nodeId].error);
+        }
       } else {
-        job.logs.push({
-          ts: new Date().toISOString(),
-          hostname,
-          level: 'error',
-          msg: 'MeshAgent is offline or unreachable.',
-        });
+        appendJobLog(job, nodeId, hostname, 'error', 'MeshAgent is offline or unreachable.');
       }
     }
 
     obj.jobs.set(jobId, job);
     broadcastEvent('job_update', job);
-    for (const entry of job.logs) {
-      broadcastEvent('log', { jobId: job.id, nodeId: entry.hostname, entry });
-    }
     checkJobCompletion(job);
     return job;
   }
@@ -287,9 +427,136 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     }
   }
 
-  // Receive real-time events emitted by modules_meshcore/choco.js
+  function processCommandReplyText(job, machine, rawOutput) {
+    const text = String(rawOutput || '');
+    const lines = text.split(/\r?\n/);
+    let exitCode = null;
+    let explicitError = null;
+    let busyError = false;
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (trimmed.indexOf('CHOCOMESH_EXIT_CODE=') === 0) {
+        const parsed = parseInt(trimmed.slice('CHOCOMESH_EXIT_CODE='.length), 10);
+        if (Number.isFinite(parsed)) exitCode = parsed;
+        continue;
+      }
+      if (trimmed.indexOf('CHOCOMESH_ERROR=') === 0) {
+        explicitError = trimmed.slice('CHOCOMESH_ERROR='.length);
+        appendJobLog(job, machine.nodeId, machine.hostname, 'error', explicitError);
+        continue;
+      }
+      if (/already busy/i.test(trimmed)) {
+        busyError = true;
+        explicitError = trimmed;
+      }
+      const lower = trimmed.toLowerCase();
+      const lvl = lower.indexOf('error') >= 0 || lower.indexOf('fail') >= 0
+        ? 'error'
+        : lower.indexOf('warn') >= 0
+          ? 'warn'
+          : 'stdout';
+      appendJobLog(job, machine.nodeId, machine.hostname, lvl, trimmed);
+    }
+
+    if (busyError) {
+      machine.status = 'failed';
+      machine.progress = 100;
+      machine.exitCode = -1;
+      machine.error = explicitError || 'MeshAgent runcommands is busy with another task.';
+      broadcastEvent('job_update', job);
+      checkJobCompletion(job);
+      return;
+    }
+
+    if (exitCode !== null) {
+      if (exitCode === 0 || exitCode === 3010 || exitCode === 1641) {
+        machine.status = 'completed';
+        machine.progress = 100;
+        machine.exitCode = exitCode;
+        machine.error = null;
+        appendJobLog(
+          job,
+          machine.nodeId,
+          machine.hostname,
+          'success',
+          'Command completed with exit code ' + exitCode + (exitCode === 3010 ? ' (reboot required).' : '.')
+        );
+      } else {
+        machine.status = 'failed';
+        machine.progress = 100;
+        machine.exitCode = exitCode;
+        machine.error = explicitError || ('Chocolatey exited with code ' + exitCode);
+        appendJobLog(job, machine.nodeId, machine.hostname, 'error', machine.error);
+      }
+      broadcastEvent('job_update', job);
+      checkJobCompletion(job);
+    } else if (machine.status === 'running') {
+      machine.progress = Math.min(90, (machine.progress || 15) + 25);
+      broadcastEvent('job_update', job);
+    }
+  }
+
+  function handleTaggedAgentCommand(command, agentObj) {
+    if (!command || typeof command !== 'object') return;
+    const tag = String(command.responseid || command.sessionid || '');
+    if (tag.indexOf('choco:') !== 0) return;
+
+    const firstColon = tag.indexOf(':');
+    const secondColon = tag.indexOf(':', firstColon + 1);
+    if (secondColon === -1) return;
+
+    const jobId = tag.slice(firstColon + 1, secondColon);
+    const taggedNodeId = tag.slice(secondColon + 1);
+    const job = obj.jobs.get(jobId);
+    if (!job) return;
+
+    const nodeId = (agentObj && agentObj.dbNodeKey) || taggedNodeId;
+    const machine = job.machines[nodeId] || job.machines[taggedNodeId];
+    if (!machine) return;
+
+    const output = command.result !== undefined
+      ? command.result
+      : command.value !== undefined
+        ? command.value
+        : command.output !== undefined
+          ? command.output
+          : command.msg !== undefined
+            ? command.msg
+            : '';
+
+    if (typeof output === 'string' && output.length > 0) {
+      processCommandReplyText(job, machine, output);
+    } else if (typeof command.exitCode === 'number') {
+      processCommandReplyText(job, machine, 'CHOCOMESH_EXIT_CODE=' + command.exitCode);
+    }
+  }
+
+  // Intercept native MeshAgent replies for runcommands dispatched by ChocoMesh.
+  // Different MeshCentral builds pass (agent, command) or (command, agent).
+  obj.hook_processAgentData = function (arg1, arg2) {
+    try {
+      let agentObj = null;
+      let command = null;
+      if (arg2 && typeof arg2 === 'object' && (arg2.action || arg2.responseid || arg2.sessionid)) {
+        agentObj = arg1;
+        command = arg2;
+      } else if (arg1 && typeof arg1 === 'object' && (arg1.action || arg1.responseid || arg1.sessionid)) {
+        command = arg1;
+        agentObj = arg2;
+      }
+      if (command) handleTaggedAgentCommand(command, agentObj);
+    } catch (err) {
+      logDebug('hook_processAgentData error: ' + err.message);
+    }
+  };
+
+  // Receive real-time events emitted by modules_meshcore/choco.js (optional console invocation)
   obj.serveraction = function (command, myparent, grandparent) {
-    if (!command || command.plugin !== PLUGIN_SHORT_NAME) return;
+    if (!command) return;
+    handleTaggedAgentCommand(command, myparent);
+    if (command.plugin !== PLUGIN_SHORT_NAME) return;
     const job = obj.jobs.get(command.jobId);
     if (!job) return;
 
@@ -298,15 +565,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (!machine) return;
 
     if (command.pluginaction === 'choco_log') {
-      const entry = {
-        ts: new Date().toISOString(),
-        hostname: machine.hostname,
-        level: command.level || 'stdout',
-        msg: String(command.message || ''),
-      };
-      job.logs.push(entry);
-      if (job.logs.length > 1000) job.logs.shift();
-      broadcastEvent('log', { jobId: job.id, nodeId, entry });
+      appendJobLog(job, nodeId, machine.hostname, command.level || 'stdout', command.message || '');
     }
 
     if (command.pluginaction === 'choco_progress') {
@@ -395,8 +654,11 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       }
     }
     if (obj.schedulerTimer) clearInterval(obj.schedulerTimer);
-    obj.schedulerTimer = setInterval(runSchedulerTick, 30000);
-    logDebug('v1.3.3 initialized');
+    obj.schedulerTimer = setInterval(() => {
+      runSchedulerTick();
+      watchJobTimeouts();
+    }, 30000);
+    logDebug('v1.3.4 initialized');
   };
 
   function saveSmtpSettings(smtpInput) {
@@ -513,7 +775,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       });
     }
 
-    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.3' } }, (apiRes) => {
+    const req = https.get(url, { timeout: 8000, headers: { 'User-Agent': 'ChocoMesh/1.3.4' } }, (apiRes) => {
       if (apiRes.statusCode !== 200) {
         apiRes.resume();
         return sendFallback('Chocolatey feed returned HTTP ' + apiRes.statusCode);
@@ -542,9 +804,11 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         if (!err && Array.isArray(docs)) {
           for (const doc of docs) {
             if (!doc || !doc._id) continue;
+            const friendlyName = doc.name || doc.host || doc._id;
+            obj.nodeNames.set(doc._id, friendlyName);
             result.push({
               id: doc._id,
-              name: doc.name || doc.host || doc._id,
+              name: friendlyName,
               group: doc.meshid ? (obj.meshServer.webserver && obj.meshServer.webserver.meshes && obj.meshServer.webserver.meshes[doc.meshid] ? obj.meshServer.webserver.meshes[doc.meshid].name : 'Default') : 'Default',
               os: doc.osdesc || 'Windows / Unknown',
               online: onlineIds.has(doc._id),
@@ -555,7 +819,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
         }
         for (const id of onlineIds) {
           const ws = wsagents[id];
-          result.push({ id, name: (ws && ws.name) || id, group: 'Connected', os: 'Online Agent', online: true });
+          const friendlyName = (ws && ws.name) || id;
+          obj.nodeNames.set(id, friendlyName);
+          result.push({ id, name: friendlyName, group: 'Connected', os: 'Online Agent', online: true });
         }
         return callback(result);
       });
@@ -564,7 +830,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
 
     for (const id of onlineIds) {
       const ws = wsagents[id];
-      result.push({ id, name: (ws && ws.name) || id, group: 'Connected', os: 'Online Agent', online: true });
+      const friendlyName = (ws && ws.name) || id;
+      obj.nodeNames.set(id, friendlyName);
+      result.push({ id, name: friendlyName, group: 'Connected', os: 'Online Agent', online: true });
     }
     callback(result);
   }
@@ -576,12 +844,24 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
     if (view === 'stream') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
+        'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
       });
       res.write('event: connected\ndata: {}\n\n');
       obj.sseClients.add(res);
-      req.on('close', () => obj.sseClients.delete(res));
+      const keepAlive = setInterval(() => {
+        try {
+          res.write(': ping\n\n');
+        } catch (err) {
+          clearInterval(keepAlive);
+          obj.sseClients.delete(res);
+        }
+      }, 15000);
+      req.on('close', () => {
+        clearInterval(keepAlive);
+        obj.sseClients.delete(res);
+      });
       return;
     }
     if (view === 'search') {
@@ -607,7 +887,7 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       title: "Chocolatey Software Deploy",
       shortName: PLUGIN_SHORT_NAME,
       shortNameJson: JSON.stringify(PLUGIN_SHORT_NAME).replace(/</g, '\\u003c'),
-      version: "1.3.3",
+      version: "1.3.4",
       preselectedNodeId: rawNodeId,
       preselectedNodeIdJson: JSON.stringify(rawNodeId).replace(/</g, '\\u003c'),
       isEmbed: isEmbed,
@@ -779,10 +1059,10 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       panel.style.bottom = '0';
       panel.style.left = '0';
       panel.style.zIndex = '40';
-      panel.style.background = '#f8fafc';
+      panel.style.background = '#0d1117';
       panel.style.display = 'flex';
       panel.style.flexDirection = 'column';
-      panel.style.boxShadow = '0 -1px 0 rgba(15,23,42,0.08)';
+      panel.style.boxShadow = '0 -1px 0 rgba(0,0,0,0.45)';
 
       var header = document.createElement('div');
       header.style.display = 'flex';
@@ -790,8 +1070,9 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       header.style.justifyContent = 'space-between';
       header.style.height = '44px';
       header.style.padding = '0 24px';
-      header.style.background = '#0f172a';
-      header.style.color = '#ffffff';
+      header.style.background = '#111622';
+      header.style.borderBottom = '1px solid #262f3f';
+      header.style.color = '#e6edf3';
       header.style.fontFamily = 'system-ui, -apple-system, sans-serif';
       header.style.fontSize = '13px';
       header.style.flexShrink = '0';
@@ -803,8 +1084,8 @@ module.exports[PLUGIN_SHORT_NAME] = function (parent) {
       var closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.textContent = 'Back to MeshCentral';
-      closeBtn.style.background = '#1e293b';
-      closeBtn.style.color = '#e2e8f0';
+      closeBtn.style.background = '#1c2330';
+      closeBtn.style.color = '#e6edf3';
       closeBtn.style.border = '1px solid #334155';
       closeBtn.style.borderRadius = '6px';
       closeBtn.style.padding = '5px 12px';

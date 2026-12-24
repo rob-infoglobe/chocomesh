@@ -67,8 +67,8 @@ function SidebarContent({
   onCloseMobile,
 }: Omit<SidebarProps, 'mobileOpen'>) {
   return (
-    <div className="flex h-full flex-col bg-white border-r border-slate-200">
-      <div className="flex items-center justify-between h-16 px-5 border-b border-slate-200">
+    <div className="flex h-full flex-col bg-[#111622] border-r border-[#262f3f]">
+      <div className="flex items-center justify-between h-16 px-5 border-b border-[#262f3f]">
         <div className="flex items-center gap-2.5 min-w-0">
           <svg
             width="24"
@@ -78,7 +78,7 @@ function SidebarContent({
             aria-hidden="true"
             className="shrink-0"
           >
-            <rect width="24" height="24" rx="6" fill="#0F172A" />
+            <rect width="24" height="24" rx="6" fill="#1d4ed8" />
             <path
               d="M7 9.25L12 6.5L17 9.25V14.75L12 17.5L7 14.75V9.25Z"
               stroke="#FFFFFF"
@@ -87,12 +87,12 @@ function SidebarContent({
             />
             <path
               d="M7 9.25L12 12L17 9.25M12 12V17.5"
-              stroke="#60A5FA"
+              stroke="#BFDBFE"
               strokeWidth="1.6"
               strokeLinejoin="round"
             />
           </svg>
-          <span className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+          <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
             ChocoMesh
           </span>
         </div>
@@ -100,7 +100,7 @@ function SidebarContent({
           type="button"
           onClick={onCloseMobile}
           aria-label="Close navigation menu"
-          className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-md"
+          className="lg:hidden p-1.5 text-slate-400 hover:text-white rounded-md"
         >
           <X className="w-5 h-5" />
         </button>
@@ -131,14 +131,14 @@ function SidebarContent({
               }}
               className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-left transition-colors ${
                 isActive
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'bg-blue-600/20 text-white border border-blue-500/30'
+                  : 'text-slate-300 hover:bg-[#1c2330] hover:text-white border border-transparent'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <Icon
                   className={`w-4 h-4 shrink-0 ${
-                    isActive ? 'text-blue-400' : 'text-slate-500'
+                    isActive ? 'text-blue-400' : 'text-slate-400'
                   }`}
                 />
                 <span className="text-sm font-medium whitespace-nowrap truncate">
@@ -149,10 +149,10 @@ function SidebarContent({
                 <span
                   className={`font-mono text-xs tabular-nums shrink-0 ${
                     isActive
-                      ? 'text-blue-200'
+                      ? 'text-blue-300'
                       : item.id === 'monitor' && hasRunningJob
-                        ? 'text-blue-700 font-medium'
-                        : 'text-slate-500'
+                        ? 'text-blue-400 font-medium'
+                        : 'text-slate-400'
                   }`}
                 >
                   {countLabel}
@@ -163,9 +163,9 @@ function SidebarContent({
         })}
       </nav>
 
-      <div className="px-5 py-4 border-t border-slate-200 space-y-1">
-        <p className="text-xs font-medium text-slate-900">MeshCentral Plugin Studio</p>
-        <p className="text-xs text-slate-500 leading-relaxed">
+      <div className="px-5 py-4 border-t border-[#262f3f] space-y-1">
+        <p className="text-xs font-medium text-slate-200">MeshCentral Plugin Studio</p>
+        <p className="text-xs text-slate-400 leading-relaxed">
           Interactive console for previewing deployments. Export the ZIP to run against live MeshAgents.
         </p>
       </div>
@@ -183,7 +183,7 @@ export function Sidebar(props: SidebarProps) {
       {props.mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0 bg-slate-900/40"
+            className="fixed inset-0 bg-black/60"
             onClick={props.onCloseMobile}
             aria-hidden="true"
           />

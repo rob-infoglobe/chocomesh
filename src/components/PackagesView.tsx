@@ -196,25 +196,25 @@ export function PackagesView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-slate-200">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-[#262f3f]">
         <div className="space-y-1">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-100">
             Search & Bulk Deploy Packages
           </h1>
-          <p className="text-sm text-slate-600 max-w-2xl">
+          <p className="text-sm text-slate-400 max-w-2xl">
             Select Chocolatey packages and target Windows endpoints to run silent remote installs. Machines without Chocolatey are bootstrapped automatically when enabled.
           </p>
         </div>
-        <div className="flex items-center gap-4 text-xs text-slate-600 tabular-nums shrink-0">
+        <div className="flex items-center gap-4 text-xs text-slate-400 tabular-nums shrink-0">
           <span>
-            <strong className="font-semibold text-slate-900">{onlineCount}</strong> online
+            <strong className="font-semibold text-slate-100">{onlineCount}</strong> online
           </span>
-          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span aria-hidden="true" className="text-slate-600">·</span>
           <span>
-            <strong className="font-semibold text-amber-700">{missingChocoCount}</strong> need Chocolatey
+            <strong className="font-semibold text-amber-400">{missingChocoCount}</strong> need Chocolatey
           </span>
-          <span aria-hidden="true" className="text-slate-300">·</span>
-          <span className={feedSource === 'live' ? 'text-emerald-700 font-medium' : feedError ? 'text-amber-700 font-medium' : ''}>
+          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span className={feedSource === 'live' ? 'text-emerald-400 font-medium' : feedError ? 'text-amber-400 font-medium' : ''}>
             {loading
               ? 'Searching Chocolatey...'
               : feedSource === 'live'
@@ -229,8 +229,8 @@ export function PackagesView({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Package Catalog & Deployment Options */}
         <div className="xl:col-span-6 space-y-5">
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 space-y-3">
+          <section className="bg-[#141923] border border-[#262f3f] rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-[#262f3f] space-y-3 bg-[#161c27]">
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -239,17 +239,17 @@ export function PackagesView({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search Chocolatey packages (e.g. chrome, vscode, 7zip)"
-                  className="w-full h-10 pl-9 pr-9 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none"
+                  className="w-full h-10 pl-9 pr-9 text-sm bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                 />
                 {loading && (
-                  <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin absolute right-8 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <RefreshCw className="w-3.5 h-3.5 text-blue-400 animate-spin absolute right-8 top-1/2 -translate-y-1/2 pointer-events-none" />
                 )}
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear package search"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -266,11 +266,11 @@ export function PackagesView({
                   }}
                   placeholder="Custom ID"
                   aria-label="Add custom Chocolatey package ID"
-                  className="w-32 h-10 px-3 text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none"
+                  className="w-32 h-10 px-3 text-sm font-mono bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="h-10 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  className="h-10 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-200 bg-[#1c2330] border border-[#334155] rounded-lg hover:bg-[#263042] whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-4 h-4" />
                   Add
@@ -278,7 +278,7 @@ export function PackagesView({
               </form>
             </div>
             {customError && (
-              <p className="text-xs text-red-700">{customError}</p>
+              <p className="text-xs text-red-400">{customError}</p>
             )}
 
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
@@ -291,8 +291,8 @@ export function PackagesView({
                     onClick={() => setCategory(cat)}
                     className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                       active
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-400 hover:bg-[#1f2735] hover:text-slate-100'
                     }`}
                   >
                     {cat}
@@ -305,7 +305,7 @@ export function PackagesView({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
+                <tr className="border-b border-[#262f3f] bg-[#1a2130] text-xs font-medium text-slate-400">
                   <th className="w-10 px-4 py-2.5">
                     <span className="sr-only">Select</span>
                   </th>
@@ -314,25 +314,25 @@ export function PackagesView({
                   <th className="px-4 py-2.5 text-right">Downloads</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
+              <tbody className="divide-y divide-[#1f2735] text-sm">
                 {loading && packages.length === 0 ? (
                   Array.from({ length: 5 }).map((_, i) => (
                     <tr key={i} className="animate-pulse">
-                      <td className="px-4 py-3.5"><div className="w-4 h-4 bg-slate-200 rounded" /></td>
-                      <td className="px-2 py-3.5"><div className="h-4 w-48 bg-slate-200 rounded" /></td>
-                      <td className="px-3 py-3.5"><div className="h-4 w-16 bg-slate-200 rounded" /></td>
-                      <td className="px-4 py-3.5"><div className="h-4 w-12 bg-slate-200 rounded ml-auto" /></td>
+                      <td className="px-4 py-3.5"><div className="w-4 h-4 bg-slate-700 rounded" /></td>
+                      <td className="px-2 py-3.5"><div className="h-4 w-48 bg-slate-700 rounded" /></td>
+                      <td className="px-3 py-3.5"><div className="h-4 w-16 bg-slate-700 rounded" /></td>
+                      <td className="px-4 py-3.5"><div className="h-4 w-12 bg-slate-700 rounded ml-auto" /></td>
                     </tr>
                   ))
                 ) : packages.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-6 py-12 text-center">
-                      <p className="text-sm font-medium text-slate-900">
+                      <p className="text-sm font-medium text-slate-200">
                         {feedSource === 'live' && searchQuery.trim()
                           ? `No live packages matched "${searchQuery.trim()}"`
                           : 'No matching packages found'}
                       </p>
-                      <p className="text-xs text-slate-500 mt-1">
+                      <p className="text-xs text-slate-400 mt-1">
                         Try another search term or add any Chocolatey package ID directly above.
                       </p>
                     </td>
@@ -345,15 +345,15 @@ export function PackagesView({
                         key={pkg.id}
                         onClick={() => onTogglePackage(pkg)}
                         className={`cursor-pointer transition-colors ${
-                          checked ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                          checked ? 'bg-blue-600/18' : 'hover:bg-[#1a2232]'
                         }`}
                       >
                         <td className="px-4 py-3 align-top">
                           <span
                             className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded border transition-colors ${
                               checked
-                                ? 'bg-blue-700 border-blue-700 text-white'
-                                : 'bg-white border-slate-300'
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'bg-[#0d1117] border-[#475569]'
                             }`}
                           >
                             {checked && <Check className="w-3 h-3 stroke-[3]" />}
@@ -361,26 +361,26 @@ export function PackagesView({
                         </td>
                         <td className="px-2 py-3">
                           <div className="flex flex-wrap items-baseline gap-x-2">
-                            <span className="font-medium text-slate-900">
+                            <span className="font-medium text-slate-100">
                               {pkg.title}
                             </span>
-                            <span className="font-mono text-xs text-slate-500">
+                            <span className="font-mono text-xs text-slate-400">
                               {pkg.id}
                             </span>
                           </div>
-                          <p className="text-xs text-slate-600 mt-0.5 line-clamp-1">
+                          <p className="text-xs text-slate-400 mt-0.5 line-clamp-1">
                             {pkg.summary}
                           </p>
-                          <div className="text-xs text-slate-400 mt-0.5">
+                          <div className="text-xs text-slate-500 mt-0.5">
                             {pkg.authors}
                             <span aria-hidden="true" className="mx-1.5">·</span>
                             {pkg.category}
                           </div>
                         </td>
-                        <td className="px-3 py-3 align-top font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
+                        <td className="px-3 py-3 align-top font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap">
                           {pkg.version}
                         </td>
-                        <td className="px-4 py-3 align-top font-mono text-xs text-slate-600 text-right tabular-nums whitespace-nowrap">
+                        <td className="px-4 py-3 align-top font-mono text-xs text-slate-400 text-right tabular-nums whitespace-nowrap">
                           {formatDownloads(pkg.downloads)}
                         </td>
                       </tr>
@@ -392,12 +392,12 @@ export function PackagesView({
           </div>
           </section>
 
-          <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+          <section className="bg-[#141923] border border-[#262f3f] rounded-xl p-4 space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-slate-900">
+              <h2 className="text-sm font-semibold text-slate-100">
                 Deployment Options
               </h2>
-              <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
+              <div className="flex items-center gap-1 p-0.5 bg-[#0d1117] border border-[#262f3f] rounded-md">
                 {(['install', 'upgrade', 'uninstall'] as const).map((verb) => (
                   <button
                     key={verb}
@@ -405,8 +405,8 @@ export function PackagesView({
                     onClick={() => setAction(verb)}
                     className={`px-2.5 py-1 text-xs font-medium rounded transition-colors capitalize whitespace-nowrap ${
                       action === verb
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-400 hover:text-slate-100'
                     }`}
                   >
                     {verb}
@@ -415,16 +415,16 @@ export function PackagesView({
               </div>
             </div>
 
-            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+            <div className="p-3 bg-[#0d1117] border border-[#262f3f] rounded-lg space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700 tabular-nums">
+                <span className="font-medium text-slate-300 tabular-nums">
                   Packages to {action} ({selectedPackages.length})
                 </span>
                 {selectedPackages.length > 0 && (
                   <button
                     type="button"
                     onClick={onClearPackages}
-                    className="text-slate-500 hover:text-slate-800 hover:underline"
+                    className="text-slate-400 hover:text-slate-200 hover:underline"
                   >
                     Clear all
                   </button>
@@ -435,13 +435,13 @@ export function PackagesView({
                   No packages queued yet. Select packages from the catalog above.
                 </p>
               ) : (
-                <div className="flex flex-wrap gap-1.5 text-xs font-mono text-slate-800">
+                <div className="flex flex-wrap gap-1.5 text-xs font-mono text-slate-200">
                   {selectedPackages.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => onTogglePackage(p)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded hover:border-red-300 hover:text-red-700 transition-colors"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#1c2330] border border-[#334155] rounded hover:border-red-500/60 hover:text-red-300 transition-colors"
                       title={`Remove ${p.id}`}
                     >
                       <span>{p.id}</span>
@@ -460,13 +460,13 @@ export function PackagesView({
                   onChange={(e) =>
                     onChangeOptions({ ...options, autoBootstrapChoco: e.target.checked })
                   }
-                  className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                  className="mt-1 h-4 w-4 rounded border-slate-600 bg-[#0d1117] accent-blue-500"
                 />
                 <span>
-                  <span className="font-medium text-slate-900 block">
+                  <span className="font-medium text-slate-100 block">
                     Install Chocolatey if missing
                   </span>
-                  <span className="text-xs text-slate-500">
+                  <span className="text-xs text-slate-400">
                     Bootstraps via official TLS 1.2 PowerShell script before installing packages
                   </span>
                 </span>
@@ -479,10 +479,10 @@ export function PackagesView({
                   onChange={(e) =>
                     onChangeOptions({ ...options, confirmYes: e.target.checked })
                   }
-                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                  className="h-4 w-4 rounded border-slate-600 bg-[#0d1117] accent-blue-500"
                 />
-                <span className="text-slate-700">
-                  Auto-confirm prompts (<span className="font-mono text-xs">-y</span>)
+                <span className="text-slate-300">
+                  Auto-confirm prompts (<span className="font-mono text-xs text-slate-200">-y</span>)
                 </span>
               </label>
 
@@ -493,16 +493,16 @@ export function PackagesView({
                   onChange={(e) =>
                     onChangeOptions({ ...options, ignoreChecksums: e.target.checked })
                   }
-                  className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                  className="h-4 w-4 rounded border-slate-600 bg-[#0d1117] accent-blue-500"
                 />
-                <span className="text-slate-700">
-                  Ignore checksum mismatches (<span className="font-mono text-xs">--ignore-checksums</span>)
+                <span className="text-slate-300">
+                  Ignore checksum mismatches (<span className="font-mono text-xs text-slate-200">--ignore-checksums</span>)
                 </span>
               </label>
 
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <label className="block space-y-1">
-                  <span className="text-xs font-medium text-slate-600">
+                  <span className="text-xs font-medium text-slate-400">
                     Reboot Policy
                   </span>
                   <select
@@ -513,7 +513,7 @@ export function PackagesView({
                         rebootPolicy: e.target.value as DeployOptions['rebootPolicy'],
                       })
                     }
-                    className="w-full h-9 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:border-blue-600 focus:outline-none"
+                    className="w-full h-9 px-2.5 text-xs bg-[#0d1117] border border-[#334155] rounded-md text-slate-200 focus:border-blue-500 focus:outline-none"
                   >
                     <option value="none">Do not reboot</option>
                     <option value="prompt">Notify user to reboot</option>
@@ -522,7 +522,7 @@ export function PackagesView({
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="text-xs font-medium text-slate-600">
+                  <span className="text-xs font-medium text-slate-400">
                     Max Concurrency
                   </span>
                   <input
@@ -536,32 +536,32 @@ export function PackagesView({
                         concurrency: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
                       })
                     }
-                    className="w-full h-9 px-2.5 text-xs font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-md text-slate-800 focus:border-blue-600 focus:outline-none"
+                    className="w-full h-9 px-2.5 text-xs font-mono tabular-nums bg-[#0d1117] border border-[#334155] rounded-md text-slate-200 focus:border-blue-500 focus:outline-none"
                   />
                 </label>
               </div>
             </div>
 
             {selectedMissingCount > 0 && options.autoBootstrapChoco && (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              <p className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
                 {selectedMissingCount} selected endpoint{selectedMissingCount === 1 ? '' : 's'} will install Chocolatey automatically before running <span className="font-mono">choco {action}</span>.
               </p>
             )}
             {selectedMissingCount > 0 && !options.autoBootstrapChoco && (
-              <p className="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              <p className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
                 Auto-bootstrap is off: {selectedMissingCount} endpoint{selectedMissingCount === 1 ? '' : 's'} without Chocolatey will fail with exit code 1.
               </p>
             )}
 
             {deployError && (
-              <p className="text-xs text-red-700 font-medium">{deployError}</p>
+              <p className="text-xs text-red-400 font-medium">{deployError}</p>
             )}
 
             <button
               type="button"
               disabled={!canLaunch}
               onClick={() => onLaunchDeploy(action)}
-              className="w-full h-11 px-4 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:bg-slate-300 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+              className="w-full h-11 px-4 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:bg-[#334155] disabled:text-slate-400 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
             >
               {action === 'install' && <Download className="w-4 h-4" />}
               {action === 'upgrade' && <RefreshCw className="w-4 h-4" />}
@@ -572,21 +572,21 @@ export function PackagesView({
                 : `Run ${action} on ${selectedMachineIds.length} machine${selectedMachineIds.length === 1 ? '' : 's'}`}
             </button>
 
-            <p className="text-[11px] text-slate-500">
-              Executes silently as <span className="font-mono">SYSTEM</span> on each Windows host via MeshAgent&apos;s <span className="font-mono">modules_meshcore/choco.js</span> module.
+            <p className="text-[11px] text-slate-400">
+              Executes silently as <span className="font-mono text-slate-300">SYSTEM</span> via MeshCentral native <span className="font-mono text-slate-300">runcommands</span> (PowerShell).
             </p>
           </section>
         </div>
 
         {/* Right: Full-Height Target Endpoints Tree View */}
-        <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 space-y-3">
+        <section className="xl:col-span-6 bg-[#141923] border border-[#262f3f] rounded-xl overflow-hidden">
+          <div className="p-4 border-b border-[#262f3f] space-y-3 bg-[#161c27]">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900">
+                <h2 className="text-sm font-semibold text-slate-100">
                   Target Windows Endpoints
                 </h2>
-                <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                <p className="text-xs text-slate-400 tabular-nums mt-0.5">
                   {selectedMachineIds.length} of {onlineCount} online machines selected across {groupedEndpoints.length} group{groupedEndpoints.length === 1 ? '' : 's'}
                 </p>
               </div>
@@ -594,7 +594,7 @@ export function PackagesView({
                 value={groupFilter}
                 onChange={(e) => setGroupFilter(e.target.value)}
                 aria-label="Filter machines by MeshCentral device group"
-                className="h-8 px-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md text-slate-700 focus:border-blue-600 focus:outline-none"
+                className="h-8 px-2.5 text-xs bg-[#0d1117] border border-[#334155] rounded-md text-slate-200 focus:border-blue-500 focus:outline-none"
               >
                 {groups.map((g) => (
                   <option key={g} value={g}>{g}</option>
@@ -609,7 +609,7 @@ export function PackagesView({
                 value={nodeSearch}
                 onChange={(e) => setNodeSearch(e.target.value)}
                 placeholder="Filter devices or groups..."
-                className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none"
+                className="w-full h-9 pl-8 pr-3 text-xs bg-[#0d1117] border border-[#334155] rounded-lg text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
 
@@ -617,19 +617,19 @@ export function PackagesView({
               <button
                 type="button"
                 onClick={onSelectAllOnline}
-                className="font-medium text-blue-700 hover:text-blue-900 hover:underline whitespace-nowrap"
+                className="font-medium text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
               >
                 Select all online
               </button>
-              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
               <button
                 type="button"
                 onClick={onSelectMissingChoco}
-                className="font-medium text-amber-700 hover:text-amber-900 hover:underline whitespace-nowrap"
+                className="font-medium text-amber-400 hover:text-amber-300 hover:underline whitespace-nowrap"
               >
                 Select missing Chocolatey
               </button>
-              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
               <button
                 type="button"
                 onClick={() => {
@@ -637,32 +637,32 @@ export function PackagesView({
                   for (const [g] of groupedEndpoints) next[g] = true;
                   setExpandedGroups(next);
                 }}
-                className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
+                className="text-slate-300 hover:text-white hover:underline whitespace-nowrap"
               >
                 Expand all
               </button>
-              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
               <button
                 type="button"
                 onClick={() => setExpandedGroups({})}
-                className="text-slate-600 hover:text-slate-900 hover:underline whitespace-nowrap"
+                className="text-slate-300 hover:text-white hover:underline whitespace-nowrap"
               >
                 Collapse all
               </button>
-              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span aria-hidden="true" className="text-slate-600">·</span>
               <button
                 type="button"
                 onClick={onClearMachines}
-                className="text-slate-500 hover:text-slate-800 hover:underline whitespace-nowrap"
+                className="text-slate-400 hover:text-slate-200 hover:underline whitespace-nowrap"
               >
                 Clear
               </button>
             </div>
           </div>
 
-          <div className="divide-y divide-slate-200 max-h-[760px] min-h-[460px] overflow-y-auto">
+          <div className="divide-y divide-[#262f3f] max-h-[760px] min-h-[460px] overflow-y-auto">
             {groupedEndpoints.length === 0 ? (
-              <div className="px-6 py-12 text-center text-xs text-slate-500">
+              <div className="px-6 py-12 text-center text-xs text-slate-400">
                 No devices or groups match your filter.
               </div>
             ) : (
@@ -678,12 +678,12 @@ export function PackagesView({
 
                   return (
                     <div key={groupName}>
-                      <div className="flex items-center gap-2.5 px-3 py-2.5 bg-slate-50 hover:bg-slate-100/80 transition-colors">
+                      <div className="flex items-center gap-2.5 px-3 py-2.5 bg-[#1a2130] hover:bg-[#222b3e] transition-colors">
                         <button
                           type="button"
                           onClick={() => toggleGroupExpand(groupName)}
                           aria-label={isCollapsed ? `Expand ${groupName}` : `Collapse ${groupName}`}
-                          className="p-0.5 text-slate-500 hover:text-slate-800"
+                          className="p-0.5 text-slate-400 hover:text-slate-100"
                         >
                           {isCollapsed ? (
                             <ChevronRight className="w-4 h-4" />
@@ -702,10 +702,10 @@ export function PackagesView({
                           }
                           className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                             onlineInGroup.length === 0
-                              ? 'bg-slate-100 border-slate-200 cursor-not-allowed'
+                              ? 'bg-[#0d1117] border-[#262f3f] cursor-not-allowed'
                               : allSelected || someSelected
-                                ? 'bg-blue-700 border-blue-700 text-white'
-                                : 'bg-white border-slate-300 hover:border-blue-600'
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'bg-[#0d1117] border-[#475569] hover:border-blue-400'
                           }`}
                         >
                           {allSelected && <Check className="w-3 h-3 stroke-[3]" />}
@@ -716,11 +716,11 @@ export function PackagesView({
                           onClick={() => toggleGroupExpand(groupName)}
                           className="flex-1 min-w-0 flex items-center gap-2 text-left"
                         >
-                          <Folder className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                          <span className="text-xs font-semibold text-slate-900 truncate">
+                          <Folder className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="text-xs font-semibold text-slate-100 truncate">
                             {groupName}
                           </span>
-                          <span className="text-xs text-slate-500 tabular-nums shrink-0">
+                          <span className="text-xs text-slate-400 tabular-nums shrink-0">
                             {onlineInGroup.length}/{groupMachines.length} online
                             {selectedInGroup.length > 0 ? ` · ${selectedInGroup.length} selected` : ''}
                           </span>
@@ -729,14 +729,14 @@ export function PackagesView({
                           type="button"
                           disabled={onlineInGroup.length === 0}
                           onClick={() => toggleGroupSelection(groupMachines)}
-                          className="px-2 py-0.5 text-[11px] font-medium text-blue-700 bg-white border border-slate-200 rounded hover:bg-blue-50 hover:border-blue-300 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                          className="px-2 py-0.5 text-[11px] font-medium text-blue-400 bg-[#0d1117] border border-[#334155] rounded hover:bg-[#1e293b] hover:border-blue-400 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
                         >
                           {allSelected ? 'Clear' : 'Select group'}
                         </button>
                       </div>
 
                       {!isCollapsed && (
-                        <div className="divide-y divide-slate-100">
+                        <div className="divide-y divide-[#1f2735]">
                           {groupMachines.map((machine) => {
                             const checked = selectedMachineIds.includes(machine.id);
                             return (
@@ -747,24 +747,24 @@ export function PackagesView({
                                 onClick={() => onToggleMachine(machine.id)}
                                 className={`w-full pl-11 pr-4 py-2.5 flex items-start gap-3 text-left transition-colors ${
                                   !machine.online
-                                    ? 'opacity-55 cursor-not-allowed bg-slate-50/40'
+                                    ? 'opacity-50 cursor-not-allowed bg-[#0f141d]'
                                     : checked
-                                      ? 'bg-blue-50/70'
-                                      : 'hover:bg-slate-50'
+                                      ? 'bg-blue-600/18'
+                                      : 'hover:bg-[#1a2232]'
                                 }`}
                               >
                                 <span
                                   className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                                     checked
-                                      ? 'bg-blue-700 border-blue-700 text-white'
-                                      : 'bg-white border-slate-300'
+                                      ? 'bg-blue-600 border-blue-600 text-white'
+                                      : 'bg-[#0d1117] border-[#475569]'
                                   }`}
                                 >
                                   {checked && <Check className="w-3 h-3 stroke-[3]" />}
                                 </span>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="font-mono text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                                    <span className="font-mono text-xs font-semibold text-slate-100 truncate flex items-center gap-1.5">
                                       <Monitor className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                       {machine.hostname}
                                     </span>
@@ -773,8 +773,8 @@ export function PackagesView({
                                         !machine.online
                                           ? 'text-slate-500'
                                           : machine.chocoInstalled
-                                            ? 'text-emerald-700'
-                                            : 'text-amber-700'
+                                            ? 'text-emerald-400'
+                                            : 'text-amber-400'
                                       }`}
                                     >
                                       {!machine.online
@@ -784,13 +784,13 @@ export function PackagesView({
                                           : 'Needs bootstrap'}
                                     </span>
                                   </div>
-                                  <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 tabular-nums">
+                                  <div className="text-xs text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-1.5 tabular-nums">
                                     <span>{machine.os}</span>
                                     <span aria-hidden="true">·</span>
                                     <span className="font-mono">{machine.ip}</span>
                                   </div>
                                   {machine.simulateFailure && (
-                                    <p className="text-xs text-red-700 mt-1">
+                                    <p className="text-xs text-red-400 mt-1">
                                       Preview test host: triggers exit 1603 &amp; email alert
                                     </p>
                                   )}

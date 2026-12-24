@@ -5,70 +5,75 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{title}}</title>
   <style>
+    :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f8fafc; color: #0f172a; font-size: 14px; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 24px; height: 52px; background: #fff; border-bottom: 1px solid #e2e8f0; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #0d1117; color: #e6edf3; font-size: 14px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 24px; height: 52px; background: #161b22; border-bottom: 1px solid #262f3f; }
     .tabs { display: flex; gap: 4px; height: 100%; }
-    .tab { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 14px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; white-space: nowrap; }
-    .tab:hover { color: #0f172a; }
-    .tab.active { color: #1d4ed8; border-bottom-color: #1d4ed8; }
-    .ver { font-family: ui-monospace, monospace; font-size: 12px; color: #64748b; }
+    .tab { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 0 14px; font-size: 13px; font-weight: 600; color: #94a3b8; cursor: pointer; white-space: nowrap; }
+    .tab:hover { color: #e6edf3; }
+    .tab.active { color: #60a5fa; border-bottom-color: #3b82f6; }
+    .ver { font-family: ui-monospace, monospace; font-size: 12px; color: #94a3b8; }
     .main { max-width: 1520px; margin: 0 auto; padding: 20px 24px; }
     .pane { display: none; }
     .pane.active { display: block; }
     .grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr); gap: 20px; align-items: start; }
     @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
-    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
-    .card-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #e2e8f0; }
-    .card-hd h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .card { background: #141923; border: 1px solid #262f3f; border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
+    .card-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: #161c27; border-bottom: 1px solid #262f3f; }
+    .card-hd h2 { margin: 0; font-size: 14px; font-weight: 600; color: #f1f5f9; }
     .card-bd { padding: 14px 16px; }
     .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    input[type="text"], input[type="number"], input[type="email"], select { height: 36px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 13px; color: #0f172a; background: #fff; }
+    input[type="text"], input[type="number"], input[type="email"], select { height: 36px; padding: 0 10px; border: 1px solid #334155; border-radius: 7px; font-size: 13px; color: #e6edf3; background: #0d1117; }
+    input::placeholder { color: #64748b; }
+    input[type="checkbox"] { accent-color: #3b82f6; }
+    input:focus, select:focus { outline: none; border-color: #3b82f6; }
     input.grow { flex: 1; min-width: 180px; }
-    button.btn { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    button.btn { height: 36px; padding: 0 14px; border-radius: 7px; border: 1px solid #334155; background: #1c2330; color: #e6edf3; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
     button.btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
-    button.btn:hover { background: #f1f5f9; }
-    button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
-    button.primary:hover { background: #1e40af; }
-    button.primary:disabled { background: #94a3b8; border-color: #94a3b8; cursor: not-allowed; }
-    button.danger { color: #b91c1c; border-color: #fecaca; }
+    button.btn:hover { background: #263042; border-color: #475569; }
+    button.primary { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+    button.primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+    button.primary:disabled { background: #334155; border-color: #334155; color: #94a3b8; cursor: not-allowed; }
+    button.danger { color: #f87171; border-color: #7f1d1d; background: rgba(127,29,29,0.2); }
+    button.danger:hover { background: rgba(127,29,29,0.35); }
     .list { max-height: 440px; overflow-y: auto; }
     .tree-list { max-height: 760px; min-height: 420px; overflow-y: auto; }
-    .pkg-queue { display: flex; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; min-height: 36px; align-items: center; }
-    .pkg-queue-item { display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, monospace; font-size: 12px; color: #0f172a; }
-    .pkg-queue-rm { border: 0; background: transparent; color: #64748b; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
-    .pkg-queue-rm:hover { color: #b91c1c; }
-    .tree-group-hd { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; cursor: pointer; user-select: none; }
-    .tree-group-hd:hover { background: #f1f5f9; }
-    .tree-chevron { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: #475569; cursor: pointer; font-size: 12px; padding: 0; flex-shrink: 0; }
-    .tree-group-name { font-size: 13px; font-weight: 700; color: #0f172a; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .tree-group-meta { font-size: 12px; color: #64748b; white-space: nowrap; }
-    .tree-group-action { background: transparent; border: 1px solid #cbd5e1; border-radius: 5px; color: #1d4ed8; font-size: 11px; font-weight: 600; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
-    .tree-group-action:hover { background: #eff6ff; border-color: #93c5fd; }
-    .tree-node { display: flex; align-items: flex-start; gap: 10px; padding: 9px 16px 9px 42px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
-    .tree-node:hover { background: #f8fafc; }
-    .tree-node.selected { background: #eff6ff; }
-    .item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #f1f5f9; cursor: pointer; }
-    .item:hover { background: #f8fafc; }
-    .item.selected { background: #eff6ff; }
-    .item-title { font-weight: 600; font-size: 13px; }
-    .item-id { font-family: ui-monospace, monospace; font-size: 11px; color: #64748b; margin-left: 6px; }
-    .item-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
-    .status-on { color: #15803d; font-size: 12px; font-weight: 600; }
+    .pkg-queue { display: flex; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; background: #0d1117; border: 1px solid #262f3f; border-radius: 7px; min-height: 36px; align-items: center; }
+    .pkg-queue-item { display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, monospace; font-size: 12px; color: #e2e8f0; }
+    .pkg-queue-rm { border: 0; background: transparent; color: #94a3b8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+    .pkg-queue-rm:hover { color: #f87171; }
+    .tree-group-hd { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #1a2130; border-bottom: 1px solid #262f3f; cursor: pointer; user-select: none; }
+    .tree-group-hd:hover { background: #222b3e; }
+    .tree-chevron { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: #94a3b8; cursor: pointer; font-size: 12px; padding: 0; flex-shrink: 0; }
+    .tree-group-name { font-size: 13px; font-weight: 700; color: #f1f5f9; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-group-meta { font-size: 12px; color: #94a3b8; white-space: nowrap; }
+    .tree-group-action { background: #0d1117; border: 1px solid #334155; border-radius: 5px; color: #60a5fa; font-size: 11px; font-weight: 600; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+    .tree-group-action:hover { background: #1e293b; border-color: #60a5fa; }
+    .tree-node { display: flex; align-items: flex-start; gap: 10px; padding: 9px 16px 9px 42px; border-bottom: 1px solid #1f2735; cursor: pointer; }
+    .tree-node:hover { background: #1a2232; }
+    .tree-node.selected { background: rgba(37, 99, 235, 0.18); }
+    .item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 16px; border-bottom: 1px solid #1f2735; cursor: pointer; }
+    .item:hover { background: #1a2232; }
+    .item.selected { background: rgba(37, 99, 235, 0.18); }
+    .item-title { font-weight: 600; font-size: 13px; color: #f1f5f9; }
+    .item-id { font-family: ui-monospace, monospace; font-size: 11px; color: #94a3b8; margin-left: 6px; }
+    .item-sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    .status-on { color: #4ade80; font-size: 12px; font-weight: 600; }
     .status-off { color: #64748b; font-size: 12px; }
-    .opts { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; font-size: 13px; }
-    .term { background: #0f172a; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; padding: 14px; max-height: 380px; min-height: 200px; overflow-y: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
-    .prog-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
-    .bar-wrap { width: 160px; height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; }
-    .bar { height: 100%; background: #1d4ed8; transition: width 0.25s ease; }
-    .bar.ok { background: #15803d; }
-    .bar.err { background: #b91c1c; }
-    .muted { color: #64748b; font-size: 12px; }
+    .opts { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; font-size: 13px; color: #cbd5e1; }
+    .term { background: #090d14; color: #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; padding: 14px; max-height: 440px; min-height: 240px; overflow-y: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .prog-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #1f2735; font-size: 13px; }
+    .bar-wrap { width: 160px; height: 8px; background: #1f2735; border-radius: 99px; overflow: hidden; flex-shrink: 0; }
+    .bar { height: 100%; background: #3b82f6; transition: width 0.25s ease; }
+    .bar.ok { background: #22c55e; }
+    .bar.err { background: #ef4444; }
+    .muted { color: #94a3b8; font-size: 12px; }
     .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     @media (max-width: 720px) { .form-grid { grid-template-columns: 1fr; } }
-    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #334155; }
-    .toast { font-size: 12px; font-weight: 600; color: #15803d; }
-    .err { font-size: 12px; font-weight: 600; color: #b91c1c; }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #cbd5e1; }
+    .toast { font-size: 12px; font-weight: 600; color: #4ade80; }
+    .err { font-size: 12px; font-weight: 600; color: #f87171; }
   </style>
 </head>
 <body>
@@ -92,7 +97,7 @@
               <h2>Chocolatey Packages</h2>
               <span id="pkgFeedLabel" class="muted">Searching Chocolatey...</span>
             </div>
-            <div class="card-bd row" style="border-bottom:1px solid #f1f5f9;">
+            <div class="card-bd row" style="border-bottom:1px solid #262f3f;">
               <input id="pkgSearch" type="text" class="grow" placeholder="Search live Chocolatey feed (e.g. chrome, 7zip, vscode)..." />
               <input id="customPkg" type="text" style="width:130px" placeholder="Custom ID" />
               <button id="addCustomBtn" type="button" class="btn">Add</button>
@@ -113,7 +118,7 @@
               <div class="opts">
                 <div>
                   <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-                    <span id="selectedPkgSummary" class="muted" style="font-weight:600;color:#334155;">0 packages queued</span>
+                    <span id="selectedPkgSummary" class="muted" style="font-weight:600;color:#cbd5e1;">0 packages queued</span>
                     <button id="clearPkgsBtn" type="button" class="btn btn-sm" style="display:none;height:24px;padding:0 8px;font-size:11px;">Clear all</button>
                   </div>
                   <div id="selectedPkgList" class="pkg-queue">
@@ -123,7 +128,7 @@
                 <label class="row"><input id="autoBootstrap" type="checkbox" checked /> Install Chocolatey if missing</label>
                 <label class="row"><input id="confirmYes" type="checkbox" checked /> Auto-confirm prompts (-y)</label>
                 <label class="row"><input id="ignoreChecksums" type="checkbox" /> Ignore checksum mismatches</label>
-                <div class="muted">Runs silently as SYSTEM on each target endpoint via MeshAgent (<span style="font-family:ui-monospace,monospace;">modules_meshcore/{{shortName}}.js</span>).</div>
+                <div class="muted">Runs silently as SYSTEM via MeshCentral native <span style="font-family:ui-monospace,monospace;">runcommands</span> (PowerShell).</div>
               </div>
               <button id="deployBtn" type="button" class="btn primary" style="width:100%;" disabled>Select packages and devices to deploy</button>
               <div id="deployMsg" style="margin-top:8px;"></div>
@@ -139,7 +144,7 @@
               <button id="refreshNodesBtn" type="button" class="btn btn-sm">Refresh</button>
             </div>
           </div>
-          <div class="card-bd" style="padding-top:10px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
+          <div class="card-bd" style="padding-top:10px;padding-bottom:10px;border-bottom:1px solid #262f3f;">
             <div class="row" style="margin-bottom:8px;">
               <input id="nodeSearch" type="text" class="grow" placeholder="Filter devices or groups..." style="height:32px;" />
             </div>
@@ -164,10 +169,10 @@
         </div>
         <div id="progressList"><div class="card-bd muted">Start a deployment from Packages &amp; Deploy to monitor live progress here.</div></div>
       </div>
-      <div class="card" style="border-color:#1e293b;background:#0f172a;">
-        <div class="card-hd" style="background:#020617;border-color:#1e293b;color:#fff;">
+      <div class="card" style="border-color:#262f3f;background:#090d14;">
+        <div class="card-hd" style="background:#111622;border-color:#262f3f;color:#e6edf3;">
           <h2>Live Output Stream</h2>
-          <button id="clearLogBtn" type="button" class="btn" style="height:28px;padding:0 10px;font-size:12px;background:#1e293b;color:#e2e8f0;border-color:#334155;">Clear</button>
+          <button id="clearLogBtn" type="button" class="btn btn-sm">Clear</button>
         </div>
         <pre id="logOutput" class="term">Ready. Waiting for deployment output...</pre>
       </div>
@@ -373,11 +378,11 @@
         feedLabel.textContent = data.source === 'live'
           ? 'Live · community.chocolatey.org'
           : 'Offline catalog fallback';
-        feedLabel.style.color = data.source === 'live' ? '#15803d' : '#b45309';
+        feedLabel.style.color = data.source === 'live' ? '#4ade80' : '#fbbf24';
         renderPackages();
       } catch (err) {
         feedLabel.textContent = 'Unavailable';
-        feedLabel.style.color = '#b91c1c';
+        feedLabel.style.color = '#f87171';
       }
     }
 
@@ -580,6 +585,14 @@
       } catch (err) {}
     }
 
+    function formatJobStatus(m) {
+      const base = m.status || 'queued';
+      if (m.error) return base + ' — ' + m.error;
+      if (base === 'running' && m.command) return 'running — ' + m.command;
+      if (m.exitCode !== null && m.exitCode !== undefined) return base + ' (exit ' + m.exitCode + ')';
+      return base;
+    }
+
     function renderProgress(job) {
       latestJob = job;
       const host = document.getElementById('progressList');
@@ -590,12 +603,13 @@
         const row = document.createElement('div');
         row.className = 'prog-row';
         const left = document.createElement('div');
+        left.style.minWidth = '0';
         const nm = document.createElement('div');
         nm.className = 'item-title';
         nm.textContent = m.hostname;
         const st = document.createElement('div');
         st.className = 'muted';
-        st.textContent = m.status + (m.error ? ' — ' + m.error : '');
+        st.textContent = formatJobStatus(m);
         left.appendChild(nm);
         left.appendChild(st);
         const wrap = document.createElement('div');
@@ -679,6 +693,29 @@
       return true;
     }
 
+    let renderedLogJobId = null;
+    let renderedLogCount = 0;
+
+    function syncLogsFromJob(job) {
+      if (!job || !Array.isArray(job.logs)) return;
+      const logBox = document.getElementById('logOutput');
+      if (renderedLogJobId !== job.id) {
+        renderedLogJobId = job.id;
+        renderedLogCount = 0;
+        logBox.textContent = '';
+      }
+      if (job.logs.length > renderedLogCount) {
+        const chunk = job.logs
+          .slice(renderedLogCount)
+          .map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg)
+          .join('\n') + '\n';
+        if (logBox.textContent.startsWith('Ready. Waiting')) logBox.textContent = '';
+        logBox.textContent += chunk;
+        renderedLogCount = job.logs.length;
+        logBox.scrollTop = logBox.scrollHeight;
+      }
+    }
+
     async function loadJobs() {
       try {
         const res = await fetch(apiUrl('jobs'));
@@ -686,11 +723,7 @@
         const jobs = Array.isArray(data.jobs) ? data.jobs : [];
         if (jobs.length > 0) {
           renderProgress(jobs[0]);
-          const logBox = document.getElementById('logOutput');
-          if (Array.isArray(jobs[0].logs) && jobs[0].logs.length > 0 && logBox.textContent.startsWith('Ready. Waiting')) {
-            logBox.textContent = jobs[0].logs.map((l) => '[' + l.ts + '] [' + l.hostname + '] ' + l.msg).join('\n') + '\n';
-            logBox.scrollTop = logBox.scrollHeight;
-          }
+          syncLogsFromJob(jobs[0]);
         }
       } catch (err) {}
     }
@@ -779,6 +812,7 @@
         return;
       }
       renderProgress(data.job);
+      syncLogsFromJob(data.job);
       setTab('logs');
     });
 
@@ -839,17 +873,31 @@
     es.addEventListener('log', (evt) => {
       try {
         const data = JSON.parse(evt.data);
+        if (data.jobId && latestJob && data.jobId !== latestJob.id) return;
         const line = '[' + data.entry.ts + '] [' + data.entry.hostname + '] ' + data.entry.msg + '\n';
         if (logEl.textContent.startsWith('Ready. Waiting')) logEl.textContent = '';
+        if (latestJob && Array.isArray(latestJob.logs) && data.jobId === latestJob.id) {
+          renderedLogJobId = data.jobId;
+          renderedLogCount += 1;
+        }
         logEl.textContent += line;
         logEl.scrollTop = logEl.scrollHeight;
       } catch (e) {}
     });
     es.addEventListener('job_update', (evt) => {
       try {
-        renderProgress(JSON.parse(evt.data));
+        const job = JSON.parse(evt.data);
+        renderProgress(job);
+        syncLogsFromJob(job);
       } catch (e) {}
     });
+
+    // Polling fallback ensures logs & progress update even if a reverse proxy buffers SSE
+    setInterval(() => {
+      if (latestJob && latestJob.status === 'running') {
+        loadJobs();
+      }
+    }, 2000);
 
     loadPackages('');
     loadNodes();
